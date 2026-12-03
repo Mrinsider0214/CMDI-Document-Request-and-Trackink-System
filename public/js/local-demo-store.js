@@ -2,6 +2,7 @@ const STORE_KEY = 'cmdi_offline_demo_store_v1';
 const SUPABASE_STORE_KEY = 'main_db';
 let remoteReady = null;
 let writeQueue = Promise.resolve();
+let remoteHydrated = false;
 const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 const STAFF_ROLES = Object.freeze([
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
@@ -18,6 +19,16 @@ const WORKFLOW_STAGES = Object.freeze([
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@cmdi\.edu\.ph$/i;
 const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
 const DEMO_PASSWORD = 'correct horse battery staple';
+const DEFAULT_STAFF_PASSWORD = '1234567890';
+const DEFAULT_STAFF_ACCOUNTS = Object.freeze([
+  ['Guidance Counselor', 'guidance@cmdi.edu.ph', 'Alicia Santos', 'EMP-001'],
+  ['Librarian', 'librarian@cmdi.edu.ph', 'Benjamin Cruz', 'EMP-002'],
+  ['OSAS', 'osas@cmdi.edu.ph', 'Carla Reyes', 'EMP-003'],
+  ['Research', 'research@cmdi.edu.ph', 'Daniel Flores', 'EMP-004'],
+  ['Cashier / Finance', 'cashier@cmdi.edu.ph', 'Elena Garcia', 'EMP-005'],
+  ['Program Head', 'programhead@cmdi.edu.ph', 'Francis Mendoza', 'EMP-006'],
+  ['Registrar', 'registrar@cmdi.edu.ph', 'Gloria Navarro', 'EMP-007'],
+]);
 
 export class LocalRuleError extends Error {
   constructor(message, status = 400, code = 'VALIDATION_FAILED', details = null) {
@@ -38,13 +49,7 @@ function isoDaysAgo(days, hour = 9) {
 
 function seedState() {
   const roles = [
-    ['Guidance Counselor', 'guidance@cmdi.edu.ph', 'Alicia Santos', 'EMP-001'],
-    ['Librarian', 'librarian@cmdi.edu.ph', 'Benjamin Cruz', 'EMP-002'],
-    ['OSAS', 'osas@cmdi.edu.ph', 'Carla Reyes', 'EMP-003'],
-    ['Research', 'research@cmdi.edu.ph', 'Daniel Flores', 'EMP-004'],
-    ['Cashier / Finance', 'cashier@cmdi.edu.ph', 'Elena Garcia', 'EMP-005'],
-    ['Program Head', 'programhead@cmdi.edu.ph', 'Francis Mendoza', 'EMP-006'],
-    ['Registrar', 'registrar@cmdi.edu.ph', 'Gloria Navarro', 'EMP-007'],
+    ...DEFAULT_STAFF_ACCOUNTS,
     ['I.T.', 'it@cmdi.edu.ph', 'Hector Lim', 'EMP-008'],
   ];
   const students = [
@@ -57,7 +62,8 @@ function seedState() {
   const users = [
     ...roles.map(([role, email, full_name, school_or_emp_id], index) => ({
       id: index + 1, role, email, full_name, school_or_emp_id,
-      password: DEMO_PASSWORD, portal_type: 'staff', program_level: null,
+      password: index < DEFAULT_STAFF_ACCOUNTS.length ? DEFAULT_STAFF_PASSWORD : DEMO_PASSWORD,
+      portal_type: 'staff', program_level: null,
       strand_or_course: null, is_active: true,
     })),
     ...students.map((student, index) => ({
@@ -122,7 +128,7 @@ function readStore() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
-        let migrated = false;
+        let migrated = seedMissingDefaultStaff(parsed);
         for (const user of parsed.users) {
           if (user.program_level === 'SHS' && !STUDENT_PROGRAMS.SHS.includes(user.strand_or_course)) {
             user.strand_or_course = user.strand_or_course === 'TVL-HE' ? 'TVL-HE-COOKERY' : 'STEM';
@@ -146,8 +152,30 @@ function readStore() {
 function writeStore(state) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch { throw new LocalRuleError('Browser storage is unavailable or full. Clear this site’s storage and reload.', 507, 'LOCAL_STORAGE_UNAVAILABLE'); }
-  persistSharedStore(state);
+  if (remoteHydrated) persistSharedStore(state);
   return state;
+}
+
+function seedMissingDefaultStaff(state) {
+  if (!Array.isArray(state.users)) state.users = [];
+  state.counters ||= {};
+  const nextAvailableId = Math.max(
+    Number(state.counters.user) || 1,
+    ...state.users.map((user) => Number(user.id) + 1).filter(Number.isFinite),
+  );
+  let nextUserId = nextAvailableId;
+  let added = false;
+  for (const [role, email, full_name, school_or_emp_id] of DEFAULT_STAFF_ACCOUNTS) {
+    if (state.users.some((user) => String(user.email || '').trim().toLowerCase() === email)) continue;
+    state.users.push({
+      id: nextUserId++, role, email, full_name, school_or_emp_id,
+      password: DEFAULT_STAFF_PASSWORD, portal_type: 'staff', program_level: null,
+      strand_or_course: null, is_active: true,
+    });
+    added = true;
+  }
+  if (added) state.counters.user = nextUserId;
+  return added;
 }
 
 function supabaseConfigured() {
@@ -198,11 +226,15 @@ export async function initializeSharedStore() {
     try {
       const remote = await fetchRemoteStore();
       if (validSharedState(remote)) {
+        const addedDefaults = seedMissingDefaultStaff(remote);
         localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+        if (addedDefaults) await writeRemoteNow(remote);
+        remoteHydrated = true;
         return remote;
       }
       const seeded = readStore();
       await writeRemoteNow(seeded);
+      remoteHydrated = true;
       return seeded;
     } catch (error) {
       console.warn('[CMDI] Using cached CMDI state; Supabase is unavailable:', error.message);
@@ -216,7 +248,9 @@ export async function refreshSharedStore() {
   await initializeSharedStore();
   const remote = await fetchRemoteStore();
   if (!validSharedState(remote)) return false;
+  const addedDefaults = seedMissingDefaultStaff(remote);
   localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+  if (addedDefaults) await writeRemoteNow(remote);
   window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
   return true;
 }
