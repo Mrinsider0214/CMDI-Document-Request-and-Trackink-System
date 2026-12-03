@@ -65,7 +65,13 @@ export function initAuth(onAuthenticated) {
   const registerEmailValid = bindEmail('register-email', 'register-email-error');
 
   document.querySelectorAll('[data-auth-switch]').forEach((button) => button.addEventListener('click', () => switchAuth(button.dataset.authSwitch)));
-  document.querySelectorAll('[data-password-toggle]').forEach((button) => button.addEventListener('click', () => togglePassword(button)));
+  document.querySelectorAll('[data-password-toggle]').forEach((button) => {
+    const input = document.getElementById(button.dataset.passwordToggle);
+    if (input) input.type = 'password';
+    button.textContent = 'Show';
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => togglePassword(button));
+  });
   document.getElementById('sign-out').addEventListener('click', () => logout('signed-out'));
   window.addEventListener('cmdi:staff-logout', () => {
     setVisible(appView, false);

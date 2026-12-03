@@ -105,6 +105,10 @@ export function initAuth(onAuthenticated) {
     button.addEventListener('click', () => switchView(button.dataset.authSwitch));
   });
   document.querySelectorAll('[data-password-toggle]').forEach((button) => {
+    const input = document.getElementById(button.dataset.passwordToggle);
+    if (input) input.type = 'password';
+    button.textContent = 'Show';
+    button.setAttribute('aria-pressed', 'false');
     button.addEventListener('click', () => togglePassword(button));
   });
   document.getElementById('program-level').addEventListener('change', updateProgramOptions);
