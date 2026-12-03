@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a4a">
+  <meta name="description" content="CMDI student and alumni document request and tracking portal.">
+  <title>Student &amp; Alumni Portal | CMDI</title>
+  <link rel="stylesheet" href="./css/student.css">
+  <script type="module" src="./js/student/main.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <main id="auth-view" class="auth-shell">
+    <section class="auth-card" aria-labelledby="auth-title">
+      <div class="brand-lockup" aria-label="CARD-MRI Development Institute">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span><span class="brand-name">CARD-MRI DEVELOPMENT INSTITUTE</span><br><span class="brand-caption">Document &amp; Request Tracking</span></span>
+      </div>
+
+      <section id="login-view" aria-labelledby="auth-title">
+        <h1 id="auth-title" class="auth-heading">Welcome back</h1>
+        <p class="auth-intro">Sign in to follow your requests and academic clearances.</p>
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label for="login-email">Institutional email</label>
+            <input id="login-email" name="email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="username" required aria-describedby="login-email-error">
+            <p id="login-email-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <div class="password-wrap"><input id="login-password" name="password" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" data-password-toggle="login-password" aria-pressed="false">Show</button></div>
+          </div>
+          <p id="login-message" class="form-notice" aria-live="polite"></p>
+          <div class="auth-actions"><button class="button button-primary" type="submit">Sign In</button><button class="button button-secondary" type="button" data-auth-switch="register">Register</button></div>
+        </form>
+        <p class="auth-footnote">Use your institutional email ending in @cmdi.edu.ph.</p>
+      </section>
+
+      <section id="register-view" class="hidden" aria-labelledby="register-title">
+        <h1 id="register-title" class="auth-heading">Create your account</h1>
+        <p class="auth-intro">Register with your CMDI student or alumni details.</p>
+        <form id="register-form" novalidate>
+          <div class="field"><label for="register-name">Full Name</label><input id="register-name" name="full_name" autocomplete="name" required maxlength="160"></div>
+          <div class="field"><label for="register-id">Student / Alumni ID Number</label><input id="register-id" name="school_or_emp_id" autocomplete="off" required maxlength="64"></div>
+          <div class="field"><label for="program-level">Program Level</label><select id="program-level" name="program_level" required><option value="">Choose your program level</option><option value="SHS">Senior High School (SHS)</option><option value="COLLEGE">College</option></select></div>
+          <div class="field"><label id="strand-label" for="strand-course">Strand / Course</label><select id="strand-course" name="strand_or_course" required disabled><option value="">Choose a program level first</option></select></div>
+          <div class="field">
+            <label for="register-email">Institutional email</label>
+            <input id="register-email" name="email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="email" required aria-describedby="register-email-error">
+            <p id="register-email-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field"><label for="register-password">Password</label><div class="password-wrap"><input id="register-password" name="password" type="password" autocomplete="new-password" minlength="10" required><button class="password-toggle" type="button" data-password-toggle="register-password" aria-pressed="false">Show</button></div><p class="field-hint">At least 10 characters with uppercase, lowercase, number, and symbol.</p></div>
+          <div class="field"><label for="confirm-password">Confirm Password</label><div class="password-wrap"><input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" required><button class="password-toggle" type="button" data-password-toggle="confirm-password" aria-pressed="false">Show</button></div></div>
+          <p id="register-message" class="form-notice" aria-live="polite"></p>
+          <div class="auth-actions"><button class="button button-primary" type="submit">Create Account</button><button class="button button-secondary" type="button" data-auth-switch="login">Back to Login</button></div>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <div id="app-view" class="app-shell hidden">
+    <header class="app-header">
+      <div class="brand-lockup"><span class="brand-mark" aria-hidden="true">C</span><span><span class="brand-name">CMDI STUDENT &amp; ALUMNI</span><br><span class="brand-caption">Documents · Clearances · Pickup</span></span></div>
+      <div class="header-actions"><span id="user-greeting" class="user-greeting"></span><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
+    </header>
+
+    <main id="main-content" class="page-main">
+      <section aria-labelledby="dashboard-title">
+        <div class="page-title-row"><div><p class="eyebrow">Student services</p><h1 id="dashboard-title" class="page-title">Your CMDI dashboard</h1><p class="page-subtitle">Track requests, clearances, and pickup details in one place.</p></div></div>
+        <div id="cutoff-banner" class="cutoff-banner" role="status" aria-live="polite">
+          <span class="status-symbol" aria-hidden="true"><span>✓</span></span><div class="cutoff-copy"><p id="cutoff-title" class="cutoff-title">Checking today's request window…</p><p id="cutoff-detail" class="cutoff-detail">Your queue status will update shortly.</p><p id="live-clock" class="live-clock" aria-label="Current time in Manila"></p></div>
+        </div>
+
+        <div class="tab-list" role="tablist" aria-label="Student dashboard sections">
+          <button id="tab-overview" class="tab-button" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0" data-tab="overview"><span class="tab-icon" aria-hidden="true">◫</span>Overview</button>
+          <button id="tab-clearance" class="tab-button" role="tab" aria-selected="false" aria-controls="panel-clearance" tabindex="-1" data-tab="clearance"><span class="tab-icon" aria-hidden="true">✓</span>Clearance</button>
+          <button id="tab-request" class="tab-button" role="tab" aria-selected="false" aria-controls="panel-request" tabindex="-1" data-tab="request"><span class="tab-icon" aria-hidden="true">＋</span>New Request</button>
+          <button id="tab-pickup" class="tab-button" role="tab" aria-selected="false" aria-controls="panel-pickup" tabindex="-1" data-tab="pickup"><span class="tab-icon" aria-hidden="true">▦</span>Pickup Pass</button>
+        </div>
+
+        <section id="panel-overview" class="dashboard-panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+          <div id="overview-state" class="loading-state" aria-live="polite">Loading your requests…</div>
+          <div id="overview-content" class="hidden">
+            <div id="kpi-grid" class="kpi-grid"></div>
+            <div class="panel-grid panel-grid-two">
+              <section class="card"><div class="card-heading"><div><h2 class="card-title">Your requests</h2><p class="card-description">See where each document is in the process.</p></div><button class="button button-primary button-small" type="button" data-open-tab="request">Start a request</button></div><div id="request-list" class="request-list"></div></section>
+              <section class="card"><div class="card-heading"><div><h2 class="card-title">Clearance progress</h2><p class="card-description">Seven signatories are checked for eligible requests.</p></div></div><div id="clearance-summary"></div><button class="button button-secondary button-small" type="button" data-open-tab="clearance">View clearance status</button></section>
+            </div>
+          </div>
+        </section>
+
+        <section id="panel-clearance" class="dashboard-panel hidden" role="tabpanel" aria-labelledby="tab-clearance" tabindex="0">
+          <div class="panel-grid panel-grid-two">
+            <section class="card"><div class="card-heading"><div><h2 class="card-title">Multi-level clearance tracker</h2><p class="card-description">Review the status, latest update, and any deficiency for each signatory.</p></div></div><div id="clearance-state" class="loading-state">Loading clearance records…</div><ul id="clearance-list" class="status-list clearance-list"></ul></section>
+            <aside class="card"><div class="card-heading"><div><h2 class="card-title">Student Copy of Clearance</h2><p class="card-description">A print-friendly copy is available after every signatory has cleared your record.</p></div></div><p id="clearance-download-status" class="card-description">Checking clearance completion…</p><button id="download-clearance" class="button button-primary" type="button" disabled>Download Student Copy</button></aside>
+          </div>
+        </section>
+
+        <section id="panel-request" class="dashboard-panel hidden" role="tabpanel" aria-labelledby="tab-request" tabindex="0">
+          <div class="card"><div class="card-heading"><div><h2 class="card-title">Four-step document request</h2><p class="card-description">Your total is calculated and confirmed by CMDI when you submit.</p></div></div>
+            <ol id="wizard-progress" class="wizard-progress" aria-label="Request steps"><li aria-current="step">1 · Document</li><li>2 · Clearance</li><li>3 · Claiming</li><li>4 · Payment</li></ol>
+            <div id="wizard-state" class="loading-state">Loading the document catalog…</div>
+            <form id="request-form" class="hidden" novalidate>
+              <div class="wizard-layout"><div>
+                <section class="wizard-step is-active" data-wizard-step="0" aria-labelledby="step-one-title"><h3 id="step-one-title" class="card-title">Step 1 · Choose a document</h3><p class="card-description">Only documents available for your program are shown.</p><div class="field"><label for="document-id">Document</label><select id="document-id" name="document_id" required><option value="">Select a document</option></select></div><div class="field"><label for="quantity">Quantity</label><input id="quantity" name="quantity" type="number" min="1" max="20" step="1" value="1" required><p class="field-hint">Enter 1–20. Flat-fee documents are counted once.</p></div><div id="fee-estimate" class="estimate-box" aria-live="polite"><span>Select a document to see the estimated fee.</span></div></section>
+
+                <section class="wizard-step" data-wizard-step="1" aria-labelledby="step-two-title"><h3 id="step-two-title" class="card-title">Step 2 · Clearance check</h3><p id="prerequisite-message" class="card-description">Choose a document to check whether clearance is required.</p><ul id="prerequisite-blockers" class="status-list"></ul><div class="policy-callout"><strong>Incomplete requirements are held.</strong> Requests that require clearance can proceed only when all seven signatories are cleared.</div></section>
+
+                <section class="wizard-step" data-wizard-step="2" aria-labelledby="step-three-title"><h3 id="step-three-title" class="card-title">Step 3 · Claiming method</h3><fieldset class="claim-fieldset"><legend class="field-label">Who will collect the document?</legend><div class="claim-options"><label class="claim-option"><input type="radio" name="claiming_mode" value="SELF" checked><span><strong>Claiming Personally</strong><span>I will collect my document in person.</span></span></label><label class="claim-option"><input type="radio" name="claiming_mode" value="REPRESENTATIVE"><span><strong>Authorized Representative</strong><span>My representative will collect the document.</span></span></label></div></fieldset><div id="representative-uploads" class="upload-grid hidden"><div class="upload-slot"><label for="auth-letter">Signed Authorization Letter</label><input id="auth-letter" type="file" name="auth_letter" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"><p class="field-hint">PDF, JPG, or PNG · 5 MB maximum</p></div><div class="upload-slot"><label for="representative-id">Valid ID of Authorized Representative</label><input id="representative-id" type="file" name="representative_id" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"><p class="field-hint">PDF, JPG, or PNG · 5 MB maximum</p></div><div class="upload-slot"><label for="student-id">Valid ID of Student</label><input id="student-id" type="file" name="student_id" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"><p class="field-hint">PDF, JPG, or PNG · 5 MB maximum</p></div></div><div class="policy-callout"><strong>Urgent requests</strong>Require direct coordination with the CMDI Registrar's Office.</div></section>
+
+                <section class="wizard-step" data-wizard-step="3" aria-labelledby="step-four-title"><h3 id="step-four-title" class="card-title">Step 4 · Review and submit</h3><p class="card-description">Review your itemized fee. Paid fees are strictly non-refundable.</p><div id="fee-summary" class="fee-summary"></div><div class="checkbox-row"><input id="non-refundable" name="non_refundable_acknowledged" type="checkbox" value="true" required><label for="non-refundable">I understand that all paid fees are strictly non-refundable.</label></div><div id="payment-slip" class="payment-slip" aria-live="polite"></div><div class="field"><label for="payment-proof">Proof of Payment</label><input id="payment-proof" name="payment_proof" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required><p class="field-hint">PDF, JPG, or PNG · 5 MB maximum</p></div><p class="policy-callout"><strong>Processing timelines</strong>Peak academic seasons can extend processing times.</p></section>
+                <p id="wizard-message" class="form-notice" aria-live="polite"></p><div class="wizard-actions"><button id="wizard-back" class="button button-secondary" type="button" disabled>Back</button><button id="wizard-next" class="button button-primary" type="button">Next</button><button id="wizard-submit" class="button button-primary hidden" type="submit">Submit Request</button></div>
+              </div><aside class="wizard-side"><div class="policy-callout"><strong>Before you submit</strong>Incomplete requirements are held. Paid fees are non-refundable. The server checks your eligibility, clearance, fee, and queue time.</div><div id="wizard-help" class="card-description" aria-live="polite">Step 1 of 4 · Select your document.</div></aside></div>
+            </form>
+          </div>
+        </section>
+
+        <section id="panel-pickup" class="dashboard-panel hidden" role="tabpanel" aria-labelledby="tab-pickup" tabindex="0">
+          <div class="panel-grid"><section class="card"><div class="card-heading"><div><h2 class="card-title">Release windows</h2><p class="card-description">One-day processing releases are scheduled during these blocks.</p></div></div><div class="release-blocks"><div class="release-block"><strong>9:00 AM – 11:00 AM</strong><span>Morning release window</span></div><div class="release-block"><strong>2:00 PM – 4:00 PM</strong><span>Afternoon release window</span></div></div></section><section class="card"><div class="card-heading"><div><h2 class="card-title">Your pickup QR pass</h2><p class="card-description">A pass appears when a request is ready for pickup.</p></div></div><div id="pickup-state" class="loading-state">Checking ready requests…</div><div id="pickup-list" class="pickup-grid"></div></section></div>
+        </section>
+      </section>
+    </main>
+    <footer class="app-footer">CARD-MRI Development Institute · Student &amp; Alumni Services</footer>
+  </div>
+</body>
+</html>

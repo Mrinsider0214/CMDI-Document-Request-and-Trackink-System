@@ -1,0 +1,64 @@
+import { apiRequest } from '../api.js';
+import { escapeHtml, formatDate, setNotice, statusBadge } from '../workspace-ui.js';
+
+export const title = 'Program Head';
+export const subtitle = 'Review academic clearance completion before endorsement.';
+
+function render(container, data) {
+  const students = data.queues?.academicEndorsement || [];
+  container.innerHTML =
+    '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
+    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Academic endorsement queue</h2><p class="panel-description">Guidance, Librarian, OSAS, and Research must be cleared before endorsement.</p></div><span class="role-pill">' + students.length + ' records</span></header>' +
+    '<div class="table-toolbar"><span class="queue-summary"><strong>Level 2 prerequisites</strong> Four unit clearances must show CLEARED.</span><input class="compact-input" type="search" data-program-search placeholder="Search name or ID" aria-label="Search endorsement queue"></div>' +
+    (students.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Program</th><th scope="col">Guidance</th><th scope="col">Librarian</th><th scope="col">OSAS</th><th scope="col">Research</th><th scope="col">Endorsement</th><th scope="col">Action</th></tr></thead><tbody>' +
+      students.map((student) => {
+        const complete = Boolean(student.levelTwoComplete);
+        const canEndorse = complete && student.endorsement_status !== 'CLEARED';
+        return '<tr><td><strong>' + escapeHtml(student.full_name) + '</strong></td><td class="nowrap">' + escapeHtml(student.school_or_emp_id) + '</td><td>' + escapeHtml(student.program_level) + '</td>' +
+          '<td>' + statusBadge(student.guidance_status || 'PENDING') + '</td><td>' + statusBadge(student.librarian_status || 'PENDING') + '</td>' +
+          '<td>' + statusBadge(student.osas_status || 'PENDING') + '</td><td>' + statusBadge(student.research_status || 'PENDING') + '</td>' +
+          '<td>' + statusBadge(student.endorsement_status) + '</td><td class="cell-actions">' +
+          (canEndorse ? '<button class="button button-success button-small" type="button" data-endorse-clearance="' + escapeHtml(student.clearance_id) + '">Endorse</button>' :
+            student.endorsement_status === 'CLEARED' ? '<span class="account-label">Complete</span>' : '<span class="account-label">Waiting for Level 2</span>') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="state state-empty">No academic endorsements are waiting.</div>') +
+    '<div class="panel-body"><p class="callout">Endorsement is disabled until all four Level 2 signatory clearances are complete.</p></div></section>';
+  if (!container.dataset.programHeadBound) {
+    container.dataset.programHeadBound = 'true';
+    container.addEventListener('input', (event) => {
+      if (!event.target.matches('[data-program-search]')) return;
+      const term = event.target.value.trim().toLowerCase();
+      container.querySelectorAll('.data-table tbody tr').forEach((row) => { row.hidden = term && !row.textContent.toLowerCase().includes(term); });
+    });
+    container.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-endorse-clearance]');
+      if (!button) return;
+      button.disabled = true;
+      try {
+        await apiRequest('/staff/clearance/' + encodeURIComponent(button.dataset.endorseClearance), {
+          method: 'PATCH', body: { status: 'CLEARED' },
+        });
+        setNotice(container, 'Academic endorsement recorded.', 'success');
+        await load(container);
+      } catch (error) {
+        setNotice(container, error.message || 'The endorsement could not be recorded.', 'error');
+        button.disabled = false;
+      }
+    });
+  }
+}
+
+async function load(container) {
+  try {
+    const data = await apiRequest('/staff/workspace');
+    if (data.role !== 'Program Head') throw new Error('This queue is not assigned to the signed-in role.');
+    render(container, data);
+  } catch (error) {
+    container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Endorsement queue could not be loaded.') + '</div></div>';
+  }
+}
+
+export function mount(container, workspace) {
+  if (workspace.role !== 'Program Head') throw new Error('Program Head workspace role mismatch.');
+  render(container, workspace);
+}

@@ -1,0 +1,316 @@
+import { apiRequest } from './api.js';
+
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
+const STEPS = ['Select your document.', 'Review clearance requirements.', 'Choose who will collect it.', 'Review fees and upload proof of payment.'];
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[character]));
+}
+
+function money(value) {
+  return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value || 0));
+}
+
+function formatFee(document, quantity) {
+  const feeUnit = document.fee_unit;
+  const unit = Number(document.fee_amount || 0);
+  const effectiveQuantity = feeUnit === 'FLAT' ? 1 : quantity;
+  const base = feeUnit === 'NONE' ? 0 : feeUnit === 'FLAT' ? unit : unit * effectiveQuantity;
+  const stamp = Number(document.doc_stamp_fee || 0) > 0 ? 30 : 0;
+  return { quantity: effectiveQuantity, base, stamp, total: base + stamp, noFee: feeUnit === 'NONE' };
+}
+
+function selectedFile(input) {
+  return input.files?.[0] || null;
+}
+
+function validateFile(input, label) {
+  const file = selectedFile(input);
+  if (!file) return label + ' is required.';
+  const extension = file.name.split('.').pop().toLowerCase();
+  const validExtension = ['pdf', 'jpg', 'jpeg', 'png'].includes(extension);
+  if (!validExtension || !ALLOWED_TYPES.has(file.type)) return label + ' must be a PDF, JPG, or PNG file.';
+  if (file.size > MAX_FILE_SIZE) return label + ' must be 5 MB or smaller.';
+  return '';
+}
+
+export async function initWizard({ getClearances, onRequestCreated }) {
+  const state = document.getElementById('wizard-state');
+  const form = document.getElementById('request-form');
+  const select = document.getElementById('document-id');
+  const quantity = document.getElementById('quantity');
+  const steps = [...document.querySelectorAll('[data-wizard-step]')];
+  const progress = [...document.querySelectorAll('#wizard-progress li')];
+  const backButton = document.getElementById('wizard-back');
+  const nextButton = document.getElementById('wizard-next');
+  const submitButton = document.getElementById('wizard-submit');
+  const representativeUploads = document.getElementById('representative-uploads');
+  const message = document.getElementById('wizard-message');
+  let catalog = [];
+  let activeStep = 0;
+  let submitted = false;
+
+  const setMessage = (text, isError = true) => {
+    message.textContent = text || '';
+    message.style.color = isError ? 'var(--color-crimson-800)' : 'var(--color-emerald-800)';
+  };
+  const currentDocument = () => catalog.find((document) => String(document.id) === select.value);
+  const clearances = () => typeof getClearances === 'function' ? getClearances() || [] : [];
+  const blockersFor = (document) => {
+    if (!document?.requires_clearance) return [];
+    const records = new Map(clearances().map((record) => [record.signatory_role, record]));
+    return ['Guidance Counselor', 'Librarian', 'OSAS', 'Research', 'Cashier / Finance', 'Program Head', 'Registrar']
+      .filter((role) => records.get(role)?.status !== 'CLEARED')
+      .map((role) => ({ role, status: records.get(role)?.status || 'PENDING', remarks: records.get(role)?.remarks || '' }));
+  };
+
+  function renderEstimate() {
+    const container = currentDocument();
+    const target = documentObject('fee-estimate');
+    if (!container) {
+      target.textContent = 'Select a document to see the estimated fee.';
+      return;
+    }
+    const count = Number(quantity.value || 1);
+    const fee = formatFee(container, Number.isInteger(count) && count > 0 ? count : 1);
+    quantity.readOnly = container.fee_unit === 'FLAT';
+    if (quantity.readOnly) quantity.value = '1';
+    target.replaceChildren();
+    const lines = [
+      [fee.noFee ? 'Base fee · No fee specified' : 'Base fee', fee.noFee ? 'No fee specified' : money(fee.base)],
+      ['Documentary stamp · once per request', fee.stamp ? money(fee.stamp) : 'Not applicable'],
+      ['Estimated total', money(fee.total)],
+      ['Turnaround', container.processing_days_label],
+    ];
+    for (const [label, value] of lines) {
+      const row = document.createElement('div');
+      row.className = 'fee-row';
+      const left = document.createElement('span');
+      const right = document.createElement('strong');
+      left.textContent = label;
+      right.textContent = value;
+      row.append(left, right);
+      target.append(row);
+    }
+  }
+
+  function documentObject(id) {
+    return document.getElementById(id);
+  }
+
+  function renderPrerequisite() {
+    const selected = currentDocument();
+    const description = documentObject('prerequisite-message');
+    const list = documentObject('prerequisite-blockers');
+    list.replaceChildren();
+    if (!selected) {
+      description.textContent = 'Choose a document to check whether clearance is required.';
+      return blockersFor(null);
+    }
+    if (!selected.requires_clearance) {
+      description.textContent = 'No multi-signatory clearance prerequisite is required for this document.';
+      return [];
+    }
+    const blockers = blockersFor(selected);
+    if (!blockers.length) {
+      description.textContent = 'All seven signatories are cleared. You may continue.';
+      return [];
+    }
+    description.textContent = 'This document requires all seven signatories to be CLEARED before you can continue.';
+    for (const blocker of blockers) {
+      const item = document.createElement('li');
+      item.className = 'clearance-item';
+      const role = document.createElement('strong');
+      role.textContent = blocker.role;
+      const status = document.createElement('span');
+      status.className = 'status-badge ' + (blocker.status === 'HOLD' ? 'status-hold' : 'status-pending');
+      status.textContent = blocker.status;
+      item.append(role, status);
+      if (blocker.remarks) {
+        const remarks = document.createElement('p');
+        remarks.className = 'clearance-remarks';
+        remarks.textContent = blocker.remarks;
+        item.append(remarks);
+      }
+      list.append(item);
+    }
+    return blockers;
+  }
+
+  function renderFeeSummary() {
+    const selected = currentDocument();
+    const target = documentObject('fee-summary');
+    target.replaceChildren();
+    if (!selected) return;
+    const fee = formatFee(selected, Number(quantity.value || 1));
+    const rows = [
+      [fee.noFee ? 'Base fee · No fee specified' : 'Base fee', fee.noFee ? 'No fee specified' : money(fee.base)],
+      ['Quantity', String(fee.quantity)],
+      ['Documentary stamp', fee.stamp ? money(fee.stamp) + ' · charged once' : 'Not applicable'],
+      ['Estimated total', money(fee.total)],
+    ];
+    for (const [label, value] of rows) {
+      const line = document.createElement('div');
+      line.className = 'fee-row' + (label === 'Estimated total' ? ' fee-row-total' : '');
+      const title = document.createElement('span');
+      const amount = document.createElement('strong');
+      title.textContent = label;
+      amount.textContent = value;
+      line.append(title, amount);
+      target.append(line);
+    }
+  }
+
+  function showStep(index) {
+    activeStep = index;
+    steps.forEach((step, stepIndex) => step.classList.toggle('is-active', stepIndex === index));
+    progress.forEach((item, stepIndex) => {
+      if (stepIndex === index) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+    backButton.disabled = index === 0;
+    nextButton.classList.toggle('hidden', index === 3);
+    submitButton.classList.toggle('hidden', index !== 3);
+    documentObject('wizard-help').textContent = 'Step ' + (index + 1) + ' of 4 · ' + STEPS[index];
+    setMessage('');
+    if (index === 1) renderPrerequisite();
+    if (index === 3) renderFeeSummary();
+  }
+
+  function validateRepresentative() {
+    const mode = form.querySelector('[name="claiming_mode"]:checked')?.value;
+    if (mode !== 'REPRESENTATIVE') return '';
+    const items = [
+      [documentObject('auth-letter'), 'Signed authorization letter'],
+      [documentObject('representative-id'), 'Representative ID'],
+      [documentObject('student-id'), 'Student ID'],
+    ];
+    for (const [input, label] of items) {
+      const problem = validateFile(input, label);
+      if (problem) return problem;
+    }
+    return '';
+  }
+
+  function renderSlip(slip, request) {
+    state.className = 'payment-slip is-visible';
+    state.innerHTML = '<h3>Digital Finance Payment Slip</h3>' +
+      '<p><strong>Tracking code:</strong> ' + escapeHtml(request.trackingCode) + '</p>' +
+      '<p><strong>Document:</strong> ' + escapeHtml(slip.documentName) + '</p>' +
+      '<p><strong>Quantity:</strong> ' + escapeHtml(slip.quantity) + '</p>' +
+      '<div class="fee-summary">' + (slip.breakdown || []).map((line) =>
+        '<div class="fee-row"><span>' + escapeHtml(line.description) + '</span><strong>' + money(line.amount) + '</strong></div>').join('') +
+      '<div class="fee-row fee-row-total"><span>Total due</span><strong>' + money(slip.total) + '</strong></div></div>' +
+      '<p>Payment status: pending verification</p>' +
+      '<button class="button button-secondary" type="button" id="print-slip">Print payment slip</button>' +
+      '<button class="button button-primary" type="button" id="new-request">Create another request</button>';
+    documentObject('print-slip').addEventListener('click', () => window.print());
+    documentObject('new-request').addEventListener('click', () => {
+      form.reset();
+      select.value = '';
+      quantity.value = '1';
+      representativeUploads.classList.add('hidden');
+      state.className = 'loading-state hidden';
+      state.textContent = '';
+      form.classList.remove('hidden');
+      submitted = false;
+      showStep(0);
+      renderEstimate();
+      select.focus();
+    });
+  }
+
+  try {
+    const data = await apiRequest('/documents');
+    catalog = data.documents || [];
+    for (const item of catalog) select.add(new Option(item.name + ' · ' + item.processing_days_label, String(item.id)));
+    state.classList.add('hidden');
+    form.classList.remove('hidden');
+    renderEstimate();
+  } catch (error) {
+    state.className = 'error-state';
+    state.textContent = error.message || 'The document catalog could not be loaded.';
+    return;
+  }
+
+  select.addEventListener('change', () => {
+    renderEstimate();
+    if (activeStep === 1) renderPrerequisite();
+  });
+  quantity.addEventListener('input', () => {
+    renderEstimate();
+    if (activeStep === 3) renderFeeSummary();
+  });
+  form.querySelectorAll('[name="claiming_mode"]').forEach((radio) => radio.addEventListener('change', () => {
+    const representative = form.querySelector('[name="claiming_mode"]:checked').value === 'REPRESENTATIVE';
+    representativeUploads.classList.toggle('hidden', !representative);
+    ['auth-letter', 'representative-id', 'student-id'].forEach((id) => {
+      const input = documentObject(id);
+      input.required = representative;
+      if (!representative) input.value = '';
+    });
+  }));
+
+  nextButton.addEventListener('click', () => {
+    if (activeStep === 0) {
+      const value = Number(quantity.value);
+      if (!currentDocument()) return setMessage('Choose a document to continue.');
+      if (!Number.isInteger(value) || value < 1 || value > 20) return setMessage('Quantity must be a whole number from 1 to 20.');
+    }
+    if (activeStep === 1) {
+      if (!currentDocument()) return setMessage('Choose a document first.');
+      const blockers = renderPrerequisite();
+      if (blockers.length) return setMessage('Clearance is incomplete. Review the signatories listed above.');
+    }
+    if (activeStep === 2) {
+      const problem = validateRepresentative();
+      if (problem) return setMessage(problem);
+    }
+    if (activeStep < 3) showStep(activeStep + 1);
+  });
+  backButton.addEventListener('click', () => { if (activeStep > 0) showStep(activeStep - 1); });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (submitted) return;
+    if (activeStep !== 3) return setMessage('Complete the first three steps before submitting.');
+    if (!documentObject('non-refundable').checked) return setMessage('Acknowledge the non-refundable policy before submitting.');
+    const proofIssue = validateFile(documentObject('payment-proof'), 'Proof of payment');
+    if (proofIssue) return setMessage(proofIssue);
+    const representativeIssue = validateRepresentative();
+    if (representativeIssue) return setMessage(representativeIssue);
+    if (blockersFor(currentDocument()).length) {
+      renderPrerequisite();
+      showStep(1);
+      return setMessage('Clearance changed and is incomplete. Review the signatories before submitting.');
+    }
+    submitButton.disabled = true;
+    setMessage('Submitting your request…', false);
+    try {
+      const result = await apiRequest('/student/requests', { method: 'POST', body: new FormData(form) });
+      submitted = true;
+      form.classList.add('hidden');
+      renderSlip(result.paymentSlip, result.request);
+      await onRequestCreated?.(result);
+    } catch (error) {
+      if (error.code === 'CLEARANCE_INCOMPLETE') showStep(1);
+      setMessage(error.message || 'Your request could not be submitted.');
+      if (error.details?.length) {
+        const blockers = documentObject('prerequisite-blockers');
+        blockers.replaceChildren(...error.details.map((entry) => {
+          const item = document.createElement('li');
+          item.className = 'clearance-item';
+          item.textContent = entry.signatoryRole + ' · ' + (entry.status || 'PENDING') + (entry.remarks ? ' · ' + entry.remarks : '');
+          return item;
+        }));
+      }
+    } finally {
+      submitButton.disabled = false;
+    }
+  });
+
+  showStep(0);
+}

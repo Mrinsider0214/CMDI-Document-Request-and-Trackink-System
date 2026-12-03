@@ -1,0 +1,123 @@
+import { initAuth } from './auth.js';
+import { apiRequest } from './api.js';
+import {
+  renderDashboard, renderDashboardLoading, showDashboardError, updateManilaClock,
+} from './dashboard.js';
+import {
+  initClearance, renderClearance, setClearanceLoading, showClearanceError,
+} from './clearance.js';
+import { initWizard } from './wizard.js';
+import { renderPickup, setPickupLoading, showPickupError } from './pickup.js';
+
+let snapshot = null;
+let wizardPromise = null;
+let activeTab = 'overview';
+let refreshTimer = null;
+
+function switchTab(name, focusButton = false) {
+  if (!['overview', 'clearance', 'request', 'pickup'].includes(name)) return;
+  activeTab = name;
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    const selected = button.dataset.tab === name;
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    if (focusButton && selected) button.focus();
+  });
+  document.querySelectorAll('.dashboard-panel').forEach((panel) => {
+    panel.classList.toggle('hidden', panel.id !== 'panel-' + name);
+  });
+  if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || []);
+  if (name === 'pickup' && snapshot) renderPickup(snapshot.requests || []);
+  if (name === 'request') ensureWizard();
+}
+
+function wireTabs() {
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.tab));
+    button.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = [...document.querySelectorAll('[data-tab]')];
+      const current = tabs.indexOf(button);
+      const nextIndex = event.key === 'Home' ? 0
+        : event.key === 'End' ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+      switchTab(tabs[nextIndex].dataset.tab, true);
+    });
+  });
+  document.querySelectorAll('[data-open-tab]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.openTab, true));
+  });
+}
+
+function ensureWizard() {
+  if (wizardPromise) return wizardPromise;
+  wizardPromise = initWizard({
+    getClearances: () => snapshot?.clearances || [],
+    onRequestCreated: async () => { await refreshDashboard().catch(() => {}); },
+  }).catch((error) => {
+    const state = document.getElementById('wizard-state');
+    state.className = 'error-state';
+    state.textContent = error.message || 'The request form could not be opened.';
+  });
+  return wizardPromise;
+}
+
+function applySnapshot(data) {
+  snapshot = data;
+  renderDashboard(data);
+  renderClearance(data.clearances || []);
+  renderPickup(data.requests || []);
+}
+
+async function refreshDashboard() {
+  if (!snapshot) renderDashboardLoading();
+  try {
+    const data = await apiRequest('/student/dashboard');
+    applySnapshot(data);
+    return data;
+  } catch (error) {
+    if (error.status !== 401) {
+      showDashboardError(error);
+      showClearanceError(error);
+      showPickupError(error);
+    }
+    throw error;
+  }
+}
+
+function enterDashboard(user, dashboard, error) {
+  if (error) {
+    showDashboardError(error);
+    showClearanceError(error);
+    showPickupError(error);
+    return;
+  }
+  if (dashboard) applySnapshot(dashboard);
+  else refreshDashboard().catch(() => {});
+  ensureWizard();
+}
+
+function startLiveUpdates() {
+  updateManilaClock();
+  window.setInterval(updateManilaClock, 1000);
+  if (refreshTimer) window.clearInterval(refreshTimer);
+  refreshTimer = window.setInterval(() => {
+    if (!document.getElementById('app-view').classList.contains('hidden')) {
+      refreshDashboard().catch(() => {});
+    }
+  }, 60_000);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initClearance();
+  wireTabs();
+  setClearanceLoading();
+  setPickupLoading();
+  startLiveUpdates();
+  window.addEventListener('cmdi:student-dashboard-error', (event) => {
+    showDashboardError(event.detail);
+  });
+  initAuth(enterDashboard);
+  switchTab(activeTab);
+});

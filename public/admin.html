@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a4a">
+  <meta name="description" content="CMDI role-scoped work queues and system governance.">
+  <title>Staff Workspace | CMDI</title>
+  <link rel="stylesheet" href="./css/admin.css">
+  <script type="module" src="./js/admin/main.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <main id="auth-view" class="auth-shell">
+    <section class="auth-card" aria-labelledby="login-title">
+      <div class="brand-lockup"><span class="brand-mark" aria-hidden="true">C</span><span><span class="brand-name">CARD-MRI DEVELOPMENT INSTITUTE</span><br><span class="brand-caption">Secure CMDI Staff Workspace</span></span></div>
+      <section id="login-view" aria-labelledby="login-title">
+        <h1 id="login-title" class="auth-title">Staff sign in</h1>
+        <p class="auth-description">Access the work queues assigned to your role.</p>
+        <form id="login-form" novalidate>
+          <div class="field"><label for="login-email">Institutional email</label><input id="login-email" name="email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="username" required aria-describedby="login-email-error"><p id="login-email-error" class="field-error" aria-live="polite"></p></div>
+          <div class="field"><label for="login-password">Password</label><div class="password-wrap"><input id="login-password" name="password" type="password" autocomplete="current-password" required><button class="password-toggle" data-password-toggle="login-password" type="button" aria-pressed="false">Show</button></div></div>
+          <p id="login-message" class="form-message" aria-live="polite"></p>
+          <div class="auth-actions"><button class="button button-primary" type="submit">Sign In</button><button class="button button-secondary" type="button" data-auth-switch="register">Register</button></div>
+        </form>
+        <p class="auth-note">Institutional email addresses ending in @cmdi.edu.ph are required.</p>
+      </section>
+      <section id="register-view" class="hidden" hidden aria-labelledby="register-title">
+        <h1 id="register-title" class="auth-title">Create a staff account</h1>
+        <p class="auth-description">Enter your CMDI employee information and assigned role.</p>
+        <form id="register-form" novalidate>
+          <div class="field"><label for="register-name">Full Name</label><input id="register-name" name="full_name" autocomplete="name" required maxlength="160"></div>
+          <div class="field"><label for="employee-id">Employee ID</label><input id="employee-id" name="school_or_emp_id" autocomplete="off" required maxlength="64"></div>
+          <div class="field"><label for="register-role">Assigned Role</label><select id="register-role" name="role" required><option value="">Choose your assigned role</option><option value="Guidance Counselor">Guidance Counselor</option><option value="Librarian">Librarian</option><option value="OSAS">OSAS</option><option value="Research">Research</option><option value="Cashier / Finance">Cashier / Finance</option><option value="Program Head">Program Head</option><option value="Registrar">Registrar</option><option value="I.T.">I.T.</option></select></div>
+          <div class="field"><label for="register-email">Institutional email</label><input id="register-email" name="email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="email" required aria-describedby="register-email-error"><p id="register-email-error" class="field-error" aria-live="polite"></p></div>
+          <div class="field"><label for="register-password">Password</label><div class="password-wrap"><input id="register-password" name="password" type="password" autocomplete="new-password" minlength="10" required><button class="password-toggle" data-password-toggle="register-password" type="button" aria-pressed="false">Show</button></div><span class="brand-caption">At least 10 characters with uppercase, lowercase, number, and symbol.</span></div>
+          <div class="field"><label for="confirm-password">Confirm Password</label><div class="password-wrap"><input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" required><button class="password-toggle" data-password-toggle="confirm-password" type="button" aria-pressed="false">Show</button></div></div>
+          <p id="register-message" class="form-message" aria-live="polite"></p>
+          <div class="auth-actions"><button class="button button-primary" type="submit">Create Account</button><button class="button button-secondary" type="button" data-auth-switch="login">Back to Login</button></div>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <div id="admin-app" class="admin-app hidden" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span class="workspace-name"><strong>CARD-MRI DEVELOPMENT INSTITUTE</strong><span>Document &amp; Request Tracking</span></span>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="role-pill" id="active-role"></span>
+      </div>
+      <div class="topbar-right"><span id="account-label" class="account-label"></span><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
+    </header>
+    <main id="main-content" class="admin-main">
+      <header class="workspace-header"><div><h1 id="workspace-title" class="workspace-title">Workspace</h1><p id="workspace-subtitle" class="workspace-subtitle">Loading your assigned queue…</p></div><div id="workspace-toolbar" class="workspace-toolbar"></div></header>
+      <section id="workspace-content" class="workspace-grid" aria-live="polite"><div class="panel"><div class="state">Loading your assigned workspace…</div></div></section>
+    </main>
+    <footer class="page-foot">CARD-MRI Development Institute · Authorized staff access</footer>
+  </div>
+
+  <dialog id="hold-dialog" class="modal-card" aria-labelledby="hold-title">
+    <form method="dialog" id="hold-form">
+      <div class="modal-header"><div><h2 id="hold-title">Place clearance on hold</h2><p id="hold-student" class="panel-description"></p></div><button class="button button-secondary button-small" value="cancel" aria-label="Close hold dialog">Close</button></div>
+      <div class="form-field"><label for="hold-template">Deficiency template</label><select id="hold-template"><option value="">Choose a template or write your own</option></select></div>
+      <div class="form-field hold-remarks-field"><label for="hold-remarks">Itemized deficiency remarks</label><textarea id="hold-remarks" rows="4" maxlength="1000" required></textarea></div>
+      <p id="hold-message" class="form-message" aria-live="polite"></p>
+      <div class="modal-actions"><button class="button button-secondary" value="cancel">Cancel</button><button id="confirm-hold" class="button button-danger" value="default" type="button">Place Hold</button></div>
+    </form>
+  </dialog>
+  <dialog id="proof-dialog" class="modal-card" aria-labelledby="proof-title"><div class="modal-header"><h2 id="proof-title">Proof of Payment</h2><button id="close-proof" class="button button-secondary button-small" type="button">Close</button></div><div id="proof-content"></div></dialog>
+</body>
+</html>

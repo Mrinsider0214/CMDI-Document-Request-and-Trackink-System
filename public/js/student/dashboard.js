@@ -1,0 +1,194 @@
+import { renderClearanceCards } from './clearance.js';
+import { getSessionUser } from './api.js';
+
+const CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
+let lastDashboardData = null;
+
+const STAGES = [
+  ['SUBMITTED', 'Submitted'],
+  ['CLEARANCE_CHECK', 'Clearance check'],
+  ['PAYMENT_VERIFICATION', 'Payment verification'],
+  ['PROCESSING', 'Processing'],
+  ['READY_FOR_PICKUP', 'Ready for pickup'],
+];
+
+function formatDate(value) {
+  if (!value) return 'Date not available';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+  }).format(date);
+}
+
+function money(value) {
+  return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value || 0));
+}
+
+function statusClass(request) {
+  if (request.queued_for_next_day) return 'status-queued';
+  if (request.workflow_stage === 'READY_FOR_PICKUP') return 'status-ready';
+  return 'status-pending';
+}
+
+function renderStepper(currentStage) {
+  const currentIndex = STAGES.findIndex(([stage]) => stage === currentStage);
+  return '<ol class="stepper" aria-label="Request processing progress">' + STAGES.map(([stage, label], index) => {
+    const state = index < currentIndex ? 'is-complete' : index === currentIndex ? 'is-current' : '';
+    const current = index === currentIndex ? ' aria-current="step"' : '';
+    return '<li class="stepper-step ' + state + '"' + current + '>' + escapeHtml(label) + '</li>';
+  }).join('') + '</ol>';
+}
+
+function notificationId(record) {
+  return String(record.signatory_role || '') + '|' + String(record.updated_at || '');
+}
+
+function readNotificationState() {
+  try {
+    const state = JSON.parse(localStorage.getItem(CLEARANCE_READ_KEY) || '{}');
+    return state && typeof state === 'object' ? state : {};
+  } catch { return {}; }
+}
+
+function writeNotificationState(state) {
+  try { localStorage.setItem(CLEARANCE_READ_KEY, JSON.stringify(state)); }
+  catch { /* Keep notifications usable if browser storage is unavailable. */ }
+}
+
+function bindNotificationControls(summary) {
+  if (summary.dataset.notificationsBound) return;
+  summary.dataset.notificationsBound = 'true';
+  summary.addEventListener('click', (event) => {
+    const markAll = event.target.closest('[data-mark-all-read]');
+    const toggle = event.target.closest('[data-notification-toggle]');
+    if (!markAll && !toggle) return;
+    const student = getSessionUser();
+    if (!student?.id || !lastDashboardData) return;
+    const allState = readNotificationState();
+    const accountState = allState[String(student.id)] || {};
+    if (markAll) {
+      (lastDashboardData.clearances || []).filter((record) => record.status === 'CLEARED')
+        .forEach((record) => { accountState[notificationId(record)] = true; });
+    } else {
+      const id = toggle.dataset.notificationToggle;
+      accountState[id] = toggle.dataset.read === 'true' ? false : true;
+    }
+    allState[String(student.id)] = accountState;
+    writeNotificationState(allState);
+    renderDashboard(lastDashboardData);
+  });
+}
+
+export function renderCutoffBanner(cutoff) {
+  const banner = document.getElementById('cutoff-banner');
+  const title = document.getElementById('cutoff-title');
+  const detail = document.getElementById('cutoff-detail');
+  const symbol = banner.querySelector('.status-symbol span');
+  const queued = cutoff?.status === 'QUEUED_NEXT_DAY';
+  banner.classList.toggle('is-queued', queued);
+  title.textContent = queued ? 'Queued for Next Working Day' : "Open for Today's Queue";
+  symbol.textContent = queued ? '!' : '✓';
+  if (!queued) {
+    detail.textContent = 'Requests submitted now are counted toward the current working-day queue.';
+  } else {
+    const reason = {
+      WEEKEND: 'The request window is closed for the weekend.',
+      NON_WORKING_DAY: 'The request window is closed for a non-working day.',
+      AFTER_CUTOFF: 'The noon request window has closed for today.',
+    }[cutoff.reason] || 'This request will be added to the next working-day queue.';
+    detail.textContent = cutoff.nextWorkingDay
+      ? reason + ' Next working day: ' + cutoff.nextWorkingDay + '.'
+      : reason;
+  }
+}
+
+export function updateManilaClock() {
+  const clock = document.getElementById('live-clock');
+  clock.textContent = new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour12: true,
+  }).format(new Date()) + ' · Manila time';
+}
+
+export function renderDashboard(data) {
+  lastDashboardData = data;
+  renderCutoffBanner(data.cutoff || {});
+  const overviewState = document.getElementById('overview-state');
+  const content = document.getElementById('overview-content');
+  overviewState.classList.add('hidden');
+  content.classList.remove('hidden');
+
+  const kpis = [
+    [data.kpis?.activeRequests ?? 0, 'Active requests'],
+    [data.kpis?.readyForPickup ?? 0, 'Ready for pickup'],
+    [(data.clearanceProgress?.cleared ?? 0) + ' of 7', 'Signatories cleared'],
+    [data.kpis?.queuedRequests ?? 0, 'Queued requests'],
+  ];
+  document.getElementById('kpi-grid').innerHTML = kpis.map(([value, label]) =>
+    '<div class="kpi-card"><span class="kpi-value">' + escapeHtml(value) + '</span><span class="kpi-label">' + escapeHtml(label) + '</span></div>').join('');
+
+  const list = document.getElementById('request-list');
+  const requests = data.requests || [];
+  if (!requests.length) {
+    list.innerHTML = '<div class="empty-state"><strong>No requests yet.</strong><br>Start a document request to see its progress here.</div>';
+  } else {
+    list.innerHTML = requests.map((request) => {
+      const status = request.queued_for_next_day ? 'Queued for next working day' : String(request.workflow_stage || '').replaceAll('_', ' ');
+      return '<article class="request-card">' +
+        '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
+        '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +
+        '<div class="request-meta"><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
+        '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Fee: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
+        (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') + '</div>' +
+        renderStepper(request.workflow_stage) + '</article>';
+    }).join('');
+  }
+
+  const clearanceCount = data.clearanceProgress?.cleared ?? 0;
+  const clearedRecords = (data.clearances || []).filter((record) => record.status === 'CLEARED')
+    .sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
+  const student = getSessionUser();
+  const allReadStates = readNotificationState();
+  const accountReadStates = allReadStates[String(student?.id || '')] || {};
+  const unreadCount = clearedRecords.filter((record) => !accountReadStates[notificationId(record)]).length;
+  const clearanceNotice = (clearedRecords.length ?
+    '<section class="clearance-notice' + (unreadCount ? ' has-unread' : ' is-muted') + '" aria-label="Clearance approval notifications">' +
+      '<div class="clearance-notice-heading"><div><strong>Clearance approvals</strong><span class="notification-count' + (unreadCount ? '' : ' is-zero') + '" aria-label="' + unreadCount + ' unread notifications">' + unreadCount + ' Unread</span></div>' +
+      (unreadCount ? '<button class="button button-secondary button-small" type="button" data-mark-all-read>Mark All as Read</button>' : '') + '</div>' +
+      (clearanceCount === 7 ? '<div class="clearance-notice-complete" role="status"><strong>All 7 of 7 signatories have cleared your record.</strong><span>TOR and Diploma requests are now unlocked.</span></div>' : '') +
+      '<ul class="clearance-updates" aria-label="Signatory clearance approvals">' + clearedRecords.map((record) => {
+        const id = notificationId(record);
+        const isRead = Boolean(accountReadStates[id]);
+        return '<li class="clearance-update' + (isRead ? ' is-read' : ' is-unread') + '">' +
+          '<div class="clearance-update-copy"><strong>' + escapeHtml(record.signatory_role) + '</strong> approved · ' + escapeHtml(formatDate(record.updated_at)) +
+          (isRead ? '' : '<span class="notification-new">New</span>') + '</div>' +
+          '<button class="button button-secondary button-small notification-toggle" type="button" data-notification-toggle="' + escapeHtml(id) + '" data-read="' + isRead + '" aria-label="Mark ' + escapeHtml(record.signatory_role) + ' approval as ' + (isRead ? 'unread' : 'read') + '">Mark as ' + (isRead ? 'Unread' : 'Read') + '</button></li>';
+      }).join('') + '</ul></section>' : '');
+  const summary = document.getElementById('clearance-summary');
+  summary.innerHTML = clearanceNotice +
+    '<p><strong>' + clearanceCount + ' of 7 signatories cleared</strong></p><progress class="clearance-progress" aria-label="Clearance progress" max="7" value="' + clearanceCount + '"></progress><p class="card-description">' +
+    (clearanceCount === 7 ? 'Your clearance is complete.' : 'Requests that require clearance are held until all seven signatories are cleared.') + '</p>' +
+    '<ul class="status-list clearance-list clearance-list-compact" aria-label="Clearance signatory summary">' + renderClearanceCards(data.clearances || [], { compact: true }) + '</ul>';
+  bindNotificationControls(summary);
+}
+
+export function showDashboardError(error) {
+  const state = document.getElementById('overview-state');
+  document.getElementById('overview-content').classList.add('hidden');
+  state.className = 'error-state';
+  state.textContent = error?.message || 'Your dashboard could not be loaded. Try again shortly.';
+}
+
+export function renderDashboardLoading() {
+  const state = document.getElementById('overview-state');
+  document.getElementById('overview-content').classList.add('hidden');
+  state.className = 'loading-state';
+  state.textContent = 'Loading your requests…';
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[character]));
+}

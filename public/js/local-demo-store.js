@@ -1,0 +1,817 @@
+const STORE_KEY = 'cmdi_offline_demo_store_v1';
+const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
+const STAFF_ROLES = Object.freeze([
+  'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
+  'Cashier / Finance', 'Program Head', 'Registrar', 'I.T.',
+]);
+const SIGNATORIES = Object.freeze(STAFF_ROLES.slice(0, 7));
+const STUDENT_PROGRAMS = Object.freeze({
+  SHS: Object.freeze(['TVL-ICT', 'TVL-HE-COOKERY', 'TVL-HE-TOURISM', 'ABM', 'HUMSS', 'STEM']),
+  COLLEGE: Object.freeze(['BSIS', 'BSE', 'BSA', 'BST', 'BSCrim', 'BSAIS']),
+});
+const WORKFLOW_STAGES = Object.freeze([
+  'SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING', 'READY_FOR_PICKUP',
+]);
+const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@cmdi\.edu\.ph$/i;
+const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
+const DEMO_PASSWORD = 'correct horse battery staple';
+
+export class LocalRuleError extends Error {
+  constructor(message, status = 400, code = 'VALIDATION_FAILED', details = null) {
+    super(message);
+    this.name = 'LocalRuleError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function isoDaysAgo(days, hour = 9) {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+}
+
+function seedState() {
+  const roles = [
+    ['Guidance Counselor', 'guidance@cmdi.edu.ph', 'Alicia Santos', 'EMP-001'],
+    ['Librarian', 'librarian@cmdi.edu.ph', 'Benjamin Cruz', 'EMP-002'],
+    ['OSAS', 'osas@cmdi.edu.ph', 'Carla Reyes', 'EMP-003'],
+    ['Research', 'research@cmdi.edu.ph', 'Daniel Flores', 'EMP-004'],
+    ['Cashier / Finance', 'cashier@cmdi.edu.ph', 'Elena Garcia', 'EMP-005'],
+    ['Program Head', 'programhead@cmdi.edu.ph', 'Francis Mendoza', 'EMP-006'],
+    ['Registrar', 'registrar@cmdi.edu.ph', 'Gloria Navarro', 'EMP-007'],
+    ['I.T.', 'it@cmdi.edu.ph', 'Hector Lim', 'EMP-008'],
+  ];
+  const students = [
+    { email: 'iris.delacruz@cmdi.edu.ph', full_name: 'Iris Dela Cruz', school_or_emp_id: 'SHS-2026-001', program_level: 'SHS', strand_or_course: 'TVL-ICT' },
+    { email: 'joshua.villanueva@cmdi.edu.ph', full_name: 'Joshua Villanueva', school_or_emp_id: 'SHS-2026-002', program_level: 'SHS', strand_or_course: 'ABM' },
+    { email: 'katrina.bautista@cmdi.edu.ph', full_name: 'Katrina Bautista', school_or_emp_id: 'COL-2026-001', program_level: 'COLLEGE', strand_or_course: 'BSIS' },
+    { email: 'luis.aquino@cmdi.edu.ph', full_name: 'Luis Aquino', school_or_emp_id: 'COL-2026-002', program_level: 'COLLEGE', strand_or_course: 'BSE' },
+    { email: 'maria.torres@cmdi.edu.ph', full_name: 'Maria Torres', school_or_emp_id: 'COL-2026-003', program_level: 'COLLEGE', strand_or_course: 'BSA' },
+  ];
+  const users = [
+    ...roles.map(([role, email, full_name, school_or_emp_id], index) => ({
+      id: index + 1, role, email, full_name, school_or_emp_id,
+      password: DEMO_PASSWORD, portal_type: 'staff', program_level: null,
+      strand_or_course: null, is_active: true,
+    })),
+    ...students.map((student, index) => ({
+      id: index + 9, ...student, password: DEMO_PASSWORD,
+      portal_type: 'student', role: 'STUDENT_ALUMNI', is_active: true,
+    })),
+  ];
+  const catalog = [
+    ['CERT-COMPLETION', 'Certification (Completion / Enrollment)', '7 working days', 100, 'PER_PAGE', 0, 'BOTH', false],
+    ['REQUEST-LETTER', 'Request Letter (Form 137 / TOR from previous school)', '1 working day', 0, 'NONE', 0, 'BOTH', false],
+    ['UNITS-EARNED', 'Units Earned (Succeeding Request)', '7 working days', 135, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['CAV-CERT', 'CAV: Requesting of Certification', '1 working day', 50, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['CAV-CHED', 'CAV: Processing of Documents to CHED', '2 months (CHED processing)', 200, 'FLAT', 0, 'COLLEGE', false],
+    ['CAV-CTC', 'CAV: Certified True Copy Authentication', '1 working day', 20, 'PER_PAGE', 0, 'BOTH', false],
+    ['COR-SUCCEEDING', 'Certificate of Registration (COR, succeeding copy)', '2 working days', 135, 'PER_SEMESTER', 0, 'BOTH', false],
+    ['PHOTOCOPY-SUBMITTED', 'Photocopy of Submitted Documents', '1 working day', 20, 'PER_COPY', 0, 'BOTH', false],
+    ['GRADES-GWA', 'Copy of Grades / GWA (succeeding request / current semester)', '7 working days; 2nd request fee', 65, 'PER_SEMESTER', 0, 'COLLEGE', false],
+    ['HONORABLE-DISMISSAL', 'Honorable Dismissal / Transfer Credential', 'Same day with TOR', 65, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['TOR', 'Transcript of Records (TOR)', '15 working days (Regular)', 135, 'PER_PAGE', 30, 'COLLEGE', true],
+    ['FORM-137', 'Form 137', '3 working days', 0, 'NONE', 0, 'SHS', false],
+    ['DIPLOMA-SUCCEEDING', 'Diploma (Succeeding Request)', 'Depends on availability', 500, 'FLAT', 0, 'BOTH', true],
+    ['GOOD-MORAL', 'Good Moral Certificate', '2 to 3 working days', 65, 'PER_PAGE', 30, 'BOTH', false],
+  ].map(([code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee, eligible_program, requires_clearance], index) => ({
+    id: index + 1, code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee,
+    eligible_program, requires_clearance, processor_role: code === 'GOOD-MORAL' ? 'GUIDANCE' : 'REGISTRAR',
+  }));
+  let nextClearanceId = 1;
+  const clearances = students.flatMap((student, studentIndex) => SIGNATORIES.map((signatory_role, roleIndex) => {
+    let status = 'PENDING';
+    let remarks = null;
+    if (studentIndex === 1 && ['Librarian', 'Research'].includes(signatory_role)) {
+      status = 'HOLD';
+      remarks = signatory_role === 'Librarian' ? 'Unreturned library book' : 'Pending research requirement';
+    } else if (studentIndex === 2) status = 'CLEARED';
+    else if (studentIndex === 3 && ['Guidance Counselor', 'OSAS'].includes(signatory_role)) status = 'CLEARED';
+    return {
+      id: nextClearanceId++, student_user_id: studentIndex + 9, signatory_role,
+      status, remarks, acted_by_user_id: status === 'PENDING' ? null : 1,
+      updated_at: isoDaysAgo(studentIndex === 2 ? 3 : roleIndex % 5, 9 + (roleIndex % 6)),
+    };
+  }));
+  const requests = [
+    { id: 1, tracking_code: 'CMDI-2026-000101', student_user_id: 9, document_id: 1, quantity: 1, computed_total_fee: 100, claiming_mode: 'SELF', workflow_stage: 'SUBMITTED', queued_for_next_day: true, urgent_flag: false, release_window: null, payment_verified: false, payment_proof_ref: { name: 'demo-payment.jpg', type: 'image/jpeg', size: 24576 }, created_at: isoDaysAgo(0, 13) },
+    { id: 2, tracking_code: 'CMDI-2026-000102', student_user_id: 10, document_id: 14, quantity: 1, computed_total_fee: 95, claiming_mode: 'SELF', workflow_stage: 'CLEARANCE_CHECK', queued_for_next_day: false, urgent_flag: true, release_window: null, payment_verified: false, payment_proof_ref: { name: 'demo-proof.png', type: 'image/png', size: 12500 }, created_at: isoDaysAgo(1, 9) },
+    { id: 3, tracking_code: 'CMDI-2026-000103', student_user_id: 11, document_id: 11, quantity: 2, computed_total_fee: 300, claiming_mode: 'REPRESENTATIVE', auth_letter_ref: { name: 'authorization.pdf', type: 'application/pdf', size: 12000 }, rep_id_ref: { name: 'representative-id.jpg', type: 'image/jpeg', size: 9000 }, student_id_ref: { name: 'student-id.jpg', type: 'image/jpeg', size: 8500 }, workflow_stage: 'PAYMENT_VERIFICATION', queued_for_next_day: false, urgent_flag: false, release_window: null, payment_verified: false, payment_proof_ref: { name: 'payment-proof.pdf', type: 'application/pdf', size: 18000 }, created_at: isoDaysAgo(2, 10) },
+    { id: 4, tracking_code: 'CMDI-2026-000104', student_user_id: 11, document_id: 3, quantity: 1, computed_total_fee: 135, claiming_mode: 'SELF', workflow_stage: 'PROCESSING', queued_for_next_day: false, urgent_flag: false, release_window: '09:00-11:00', payment_verified: true, payment_proof_ref: { name: 'payment-proof.jpg', type: 'image/jpeg', size: 10000 }, created_at: isoDaysAgo(4, 9) },
+    { id: 5, tracking_code: 'CMDI-2026-000105', student_user_id: 11, document_id: 13, quantity: 1, computed_total_fee: 500, claiming_mode: 'SELF', workflow_stage: 'READY_FOR_PICKUP', queued_for_next_day: false, urgent_flag: false, release_window: '14:00-16:00', payment_verified: true, payment_proof_ref: { name: 'payment-proof.png', type: 'image/png', size: 10000 }, created_at: isoDaysAgo(6, 11) },
+    { id: 6, tracking_code: 'CMDI-2026-000106', student_user_id: 12, document_id: 14, quantity: 1, computed_total_fee: 95, claiming_mode: 'SELF', workflow_stage: 'PAYMENT_VERIFICATION', queued_for_next_day: false, urgent_flag: false, release_window: null, payment_verified: true, payment_proof_ref: { name: 'good-moral-proof.jpg', type: 'image/jpeg', size: 9000 }, created_at: isoDaysAgo(1, 10) },
+  ];
+  return {
+    version: 1,
+    settings: { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: false, non_working_days: [] },
+    users, catalog, clearances, requests,
+    audit_logs: [{ id: 1, actor_user_id: 8, actor_role: 'I.T.', action: 'DEMO_DATA_SEEDED', target_type: 'system', target_id: '1', details: { note: 'Local browser demo data' }, created_at: new Date().toISOString() }],
+    counters: { user: 14, clearance: nextClearanceId, request: 7, audit: 2 },
+  };
+}
+
+function readStore() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
+        let migrated = false;
+        for (const user of parsed.users) {
+          if (user.program_level === 'SHS' && !STUDENT_PROGRAMS.SHS.includes(user.strand_or_course)) {
+            user.strand_or_course = user.strand_or_course === 'TVL-HE' ? 'TVL-HE-COOKERY' : 'STEM';
+            migrated = true;
+          }
+          if (user.program_level === 'COLLEGE' && !STUDENT_PROGRAMS.COLLEGE.includes(user.strand_or_course)) {
+            user.strand_or_course = 'BSIS';
+            migrated = true;
+          }
+        }
+        if (migrated) writeStore(parsed);
+        return parsed;
+      }
+    }
+  } catch { /* Replace malformed or inaccessible demo state with a fresh seed. */ }
+  const seeded = seedState();
+  writeStore(seeded);
+  return seeded;
+}
+
+function writeStore(state) {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch { throw new LocalRuleError('Browser storage is unavailable or full. Clear this site’s storage and reload.', 507, 'LOCAL_STORAGE_UNAVAILABLE'); }
+  return state;
+}
+
+function nextId(state, kind) {
+  const id = state.counters[kind];
+  state.counters[kind] += 1;
+  return id;
+}
+
+function addAudit(state, actor, action, targetType, targetId, details = {}) {
+  state.audit_logs.unshift({
+    id: nextId(state, 'audit'), actor_user_id: actor?.id || null,
+    actor_role: actor?.role || null, actor_portal: actor?.portal_type || null,
+    action, target_type: targetType, target_id: String(targetId ?? ''),
+    details, created_at: new Date().toISOString(),
+  });
+}
+
+function normalizeEmail(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function validEmail(value) {
+  if (!EMAIL_PATTERN.test(normalizeEmail(value))) {
+    throw new LocalRuleError('Use a valid institutional email ending in @cmdi.edu.ph.', 400, 'INVALID_EMAIL_DOMAIN');
+  }
+  return normalizeEmail(value);
+}
+
+function validPassword(value) {
+  if (typeof value !== 'string' || !PASSWORD_PATTERN.test(value)) {
+    throw new LocalRuleError('Password must be at least 10 characters and include uppercase, lowercase, number, and symbol.', 400, 'INVALID_PASSWORD');
+  }
+}
+
+function getField(body, name) {
+  if (body instanceof FormData) return body.get(name);
+  return body?.[name];
+}
+
+function currentUser(portal, token) {
+  if (!token) throw new LocalRuleError('Sign in to continue.', 401, 'AUTHENTICATION_REQUIRED');
+  const pieces = String(token).split(':');
+  if (pieces.length !== 3 || pieces[0] !== 'cmdi-local' || pieces[1] !== portal) {
+    throw new LocalRuleError('This account cannot access this portal.', 403, 'PORTAL_FORBIDDEN');
+  }
+  const state = readStore();
+  const user = state.users.find((entry) => entry.id === Number(pieces[2]));
+  if (!user || !user.is_active || user.portal_type !== portal) {
+    throw new LocalRuleError('This local session is no longer active.', 401, 'ACCOUNT_INACTIVE');
+  }
+  return { state, user };
+}
+
+function issueToken(portal, user) {
+  return `cmdi-local:${portal}:${user.id}`;
+}
+
+function safeUser(user) {
+  const { password, ...safe } = user;
+  return {
+    ...safe,
+    fullName: user.full_name,
+    schoolOrEmpId: user.school_or_emp_id,
+    portalType: user.portal_type,
+    programLevel: user.program_level,
+    strandOrCourse: user.strand_or_course,
+  };
+}
+
+function register(portal, body) {
+  const state = readStore();
+  const email = validEmail(getField(body, 'email'));
+  const existing = state.users.find((user) => user.email === email);
+  if (existing) {
+    if (existing.portal_type !== portal) throw new LocalRuleError('This account belongs to a different portal.', 403, 'PORTAL_FORBIDDEN');
+    throw new LocalRuleError('An account with this email already exists.', 409, 'EMAIL_ALREADY_REGISTERED');
+  }
+  const password = getField(body, 'password');
+  validPassword(password);
+  if (getField(body, 'confirm_password') !== password) throw new LocalRuleError('Passwords must match.', 400, 'PASSWORD_MISMATCH');
+  const fullName = String(getField(body, 'full_name') || '').trim();
+  const schoolId = String(getField(body, 'school_or_emp_id') || '').trim();
+  if (fullName.length < 2 || fullName.length > 160 || !schoolId || schoolId.length > 64) {
+    throw new LocalRuleError('Enter a valid name and student or employee ID.', 400, 'INVALID_PROFILE');
+  }
+  let role;
+  let programLevel = null;
+  let strandOrCourse = null;
+  if (portal === 'student') {
+    role = 'STUDENT_ALUMNI';
+    programLevel = getField(body, 'program_level');
+    strandOrCourse = String(getField(body, 'strand_or_course') || '').trim();
+    if (!Object.hasOwn(STUDENT_PROGRAMS, programLevel) || !STUDENT_PROGRAMS[programLevel].includes(strandOrCourse)) {
+      throw new LocalRuleError('Choose your program level and strand or course.', 400, 'INVALID_PROGRAM');
+    }
+  } else {
+    role = getField(body, 'role');
+    if (!STAFF_ROLES.includes(role)) throw new LocalRuleError('Choose one of the eight permitted staff roles.', 400, 'INVALID_ROLE');
+  }
+  if (state.users.some((user) => user.portal_type === portal && user.school_or_emp_id.toLowerCase() === schoolId.toLowerCase())) {
+    throw new LocalRuleError('This ID is already registered in this portal.', 409, 'ID_ALREADY_REGISTERED');
+  }
+  const user = {
+    id: nextId(state, 'user'), full_name: fullName, school_or_emp_id: schoolId,
+    email, password, portal_type: portal, role, program_level: programLevel,
+    strand_or_course: strandOrCourse, is_active: true,
+  };
+  state.users.push(user);
+  if (portal === 'student') {
+    for (const signatory_role of SIGNATORIES) state.clearances.push({
+      id: nextId(state, 'clearance'), student_user_id: user.id, signatory_role,
+      status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: new Date().toISOString(),
+    });
+  }
+  addAudit(state, user, portal === 'student' ? 'STUDENT_REGISTERED' : 'STAFF_REGISTERED', 'user', user.id);
+  writeStore(state);
+  return { token: issueToken(portal, user), user: safeUser(user) };
+}
+
+function login(portal, body) {
+  const email = validEmail(getField(body, 'email'));
+  const password = getField(body, 'password');
+  if (typeof password !== 'string' || !password) throw new LocalRuleError('Enter your password.', 400, 'PASSWORD_REQUIRED');
+  const state = readStore();
+  const user = state.users.find((entry) => entry.email === email);
+  if (user && user.portal_type !== portal) throw new LocalRuleError('This account cannot sign in to this portal.', 403, 'PORTAL_FORBIDDEN');
+  if (!user || user.password !== password || !user.is_active) throw new LocalRuleError('Email or password is incorrect.', 401, 'INVALID_CREDENTIALS');
+  if (portal === 'student' && user.role !== 'STUDENT_ALUMNI') throw new LocalRuleError('Student role is invalid.', 403, 'ROLE_FORBIDDEN');
+  if (portal === 'staff' && !STAFF_ROLES.includes(user.role)) throw new LocalRuleError('Staff role is invalid.', 403, 'ROLE_FORBIDDEN');
+  addAudit(state, user, portal === 'student' ? 'STUDENT_LOGIN' : 'STAFF_LOGIN', 'user', user.id);
+  writeStore(state);
+  return { token: issueToken(portal, user), user: safeUser(user) };
+}
+
+function workingDateParts(date) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).map(({ type, value }) => [type, value]));
+  return {
+    year: Number(parts.year), month: Number(parts.month), day: Number(parts.day),
+    weekday: parts.weekday, hour: Number(parts.hour), minute: Number(parts.minute), second: Number(parts.second),
+  };
+}
+
+function dateKey({ year, month, day }) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function nextWorkingDay(parts, nonWorkingDays) {
+  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+  for (let i = 0; i < 370; i += 1) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    const key = dateKey({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() });
+    if (![0, 6].includes(date.getUTCDay()) && !nonWorkingDays.includes(key)) return key;
+  }
+  return null;
+}
+
+function evaluateCutoff(settings, now = new Date()) {
+  const parts = workingDateParts(now);
+  const key = dateKey(parts);
+  const nonWorkingDays = settings.non_working_days || [];
+  const weekend = ['Sat', 'Sun'].includes(parts.weekday);
+  let reason = 'OPEN';
+  if (weekend) reason = 'WEEKEND';
+  else if (nonWorkingDays.includes(key)) reason = 'NON_WORKING_DAY';
+  else {
+    const end = String(settings.cutoff_end || '12:00:00').split(':').map(Number);
+    const current = parts.hour * 3600 + parts.minute * 60 + parts.second;
+    const closeAt = end[0] * 3600 + end[1] * 60 + (end[2] || 0) + 59;
+    if (current > closeAt) reason = 'AFTER_CUTOFF';
+  }
+  const queued = reason !== 'OPEN';
+  return { status: queued ? 'QUEUED_NEXT_DAY' : 'OPEN', reason, nextWorkingDay: queued ? nextWorkingDay(parts, nonWorkingDays) : null, timeZone: 'Asia/Manila', cutoffStart: settings.cutoff_start, cutoffEnd: settings.cutoff_end };
+}
+
+function userClearances(state, userId) {
+  return state.clearances.filter((record) => record.student_user_id === userId)
+    .sort((a, b) => SIGNATORIES.indexOf(a.signatory_role) - SIGNATORIES.indexOf(b.signatory_role));
+}
+
+function joinedRequests(state, userId = null) {
+  return state.requests.filter((request) => userId === null || request.student_user_id === userId)
+    .map((request) => {
+      const user = state.users.find((entry) => entry.id === request.student_user_id);
+      const document = state.catalog.find((entry) => entry.id === request.document_id);
+      return { ...request, full_name: user?.full_name, school_or_emp_id: user?.school_or_emp_id,
+        program_level: user?.program_level, document_name: document?.name, document_code: document?.code,
+        processing_days_label: document?.processing_days_label, doc_stamp_fee: document?.doc_stamp_fee,
+        requires_clearance: document?.requires_clearance };
+    }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+}
+
+function studentDashboard(state, user) {
+  const clearances = userClearances(state, user.id);
+  const requests = joinedRequests(state, user.id);
+  const cleared = clearances.filter((record) => record.status === 'CLEARED').length;
+  return {
+    cutoff: evaluateCutoff(state.settings), clearances, requests,
+    clearanceProgress: { cleared, total: 7 },
+    kpis: {
+      activeRequests: requests.filter((request) => request.workflow_stage !== 'READY_FOR_PICKUP').length,
+      readyForPickup: requests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP').length,
+      queuedRequests: requests.filter((request) => request.queued_for_next_day).length,
+      clearedSignatories: cleared,
+    },
+  };
+}
+
+function calculateFee(document, rawQuantity) {
+  const parsed = Number(rawQuantity);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 20) throw new LocalRuleError('Quantity must be a whole number from 1 to 20.', 400, 'INVALID_QUANTITY');
+  const quantity = document.fee_unit === 'FLAT' ? 1 : parsed;
+  const baseFee = document.fee_unit === 'NONE' ? 0 : Number(document.fee_amount) * quantity;
+  const docStampFee = ['TOR', 'GOOD-MORAL'].includes(document.code) ? 30 : 0;
+  const breakdown = [{ type: 'BASE_FEE', description: document.fee_unit === 'NONE' ? 'No fee specified' : 'Document fee', unitAmount: Number(document.fee_amount), quantity, amount: baseFee, feeUnit: document.fee_unit }];
+  if (docStampFee) breakdown.push({ type: 'DOCUMENTARY_STAMP', description: 'Documentary stamp (once per request)', unitAmount: 30, quantity: 1, amount: 30, feeUnit: 'FLAT' });
+  return { baseFee, docStampFee, total: Number((baseFee + docStampFee).toFixed(2)), quantity, breakdown };
+}
+
+function readUpload(body, field, required = false) {
+  const file = getField(body, field);
+  if (!file || !file.name) {
+    if (required) throw new LocalRuleError(`Upload ${field.replaceAll('_', ' ')}.`, 400, 'UPLOAD_REQUIRED');
+    return null;
+  }
+  const type = file.type || '';
+  const extension = file.name.split('.').pop().toLowerCase();
+  const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+  if (!allowed.includes(type) && !(['pdf', 'jpg', 'jpeg', 'png'].includes(extension) && !type)) {
+    throw new LocalRuleError('Only PDF, JPG, and PNG files are accepted.', 400, 'INVALID_UPLOAD_TYPE');
+  }
+  if (Number(file.size) > 5 * 1024 * 1024) throw new LocalRuleError('Each upload must be no larger than 5 MB.', 413, 'UPLOAD_TOO_LARGE');
+  return { name: String(file.name).slice(0, 180), type: allowed.includes(type) ? type : (extension === 'pdf' ? 'application/pdf' : extension === 'png' ? 'image/png' : 'image/jpeg'), size: Number(file.size) || 0 };
+}
+
+function createStudentRequest(state, user, body) {
+  const documentId = Number(getField(body, 'document_id'));
+  const document = state.catalog.find((item) => item.id === documentId);
+  if (!document) throw new LocalRuleError('Choose a valid document.', 404, 'DOCUMENT_NOT_FOUND');
+  if (document.eligible_program !== 'BOTH' && document.eligible_program !== user.program_level) throw new LocalRuleError('This document is not available for your program.', 403, 'DOCUMENT_NOT_ELIGIBLE');
+  if (document.requires_clearance) {
+    const blockers = userClearances(state, user.id).filter((record) => record.status !== 'CLEARED')
+      .map((record) => ({ signatoryRole: record.signatory_role, status: record.status, remarks: record.remarks }));
+    if (blockers.length !== 0 || userClearances(state, user.id).length !== 7) throw new LocalRuleError('All seven signatories must be cleared before requesting this document.', 422, 'CLEARANCE_INCOMPLETE', blockers);
+  }
+  if (!['true', '1', true].includes(getField(body, 'non_refundable_acknowledged'))) throw new LocalRuleError('Confirm the non-refundable fee policy before submitting.', 400, 'NON_REFUNDABLE_ACKNOWLEDGMENT_REQUIRED');
+  const claimingMode = getField(body, 'claiming_mode');
+  if (!['SELF', 'REPRESENTATIVE'].includes(claimingMode)) throw new LocalRuleError('Choose a valid claiming method.', 400, 'INVALID_CLAIMING_MODE');
+  const paymentProof = readUpload(body, 'payment_proof', true);
+  const representativeFiles = {
+    auth_letter: readUpload(body, 'auth_letter', claimingMode === 'REPRESENTATIVE'),
+    representative_id: readUpload(body, 'representative_id', claimingMode === 'REPRESENTATIVE'),
+    student_id: readUpload(body, 'student_id', claimingMode === 'REPRESENTATIVE'),
+  };
+  if (claimingMode === 'SELF' && Object.values(representativeFiles).some(Boolean)) throw new LocalRuleError('Representative documents should only be supplied for a representative claim.', 400, 'UNEXPECTED_REPRESENTATIVE_DOCUMENTS');
+  const fee = calculateFee(document, getField(body, 'quantity'));
+  const cutoff = evaluateCutoff(state.settings);
+  const number = state.counters.request++;
+  const request = {
+    id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`,
+    student_user_id: user.id, document_id: document.id, quantity: fee.quantity,
+    computed_total_fee: fee.total, claiming_mode: claimingMode,
+    auth_letter_ref: representativeFiles.auth_letter, rep_id_ref: representativeFiles.representative_id,
+    student_id_ref: representativeFiles.student_id, payment_proof_ref: paymentProof,
+    payment_verified: false, workflow_stage: document.requires_clearance ? 'CLEARANCE_CHECK' : 'SUBMITTED',
+    queued_for_next_day: cutoff.status === 'QUEUED_NEXT_DAY', urgent_flag: false,
+    release_window: null, created_at: new Date().toISOString(),
+  };
+  state.requests.push(request);
+  addAudit(state, user, 'DOCUMENT_REQUEST_CREATED', 'document_request', request.id, { trackingCode: request.tracking_code, documentCode: document.code, total: fee.total, queuedForNextDay: request.queued_for_next_day });
+  writeStore(state);
+  return {
+    request: { id: request.id, trackingCode: request.tracking_code, workflowStage: request.workflow_stage, queuedForNextDay: request.queued_for_next_day, nextWorkingDay: cutoff.nextWorkingDay },
+    paymentSlip: { trackingCode: request.tracking_code, documentName: document.name, quantity: fee.quantity, baseFee: fee.baseFee, docStampFee: fee.docStampFee, total: fee.total, breakdown: fee.breakdown, paymentStatus: 'PENDING_VERIFICATION' },
+  };
+}
+
+function getStaffWorkspace(state, user) {
+  const role = user.role;
+  const queues = {};
+  if (SIGNATORIES.includes(role)) {
+    queues.clearance = state.clearances.filter((record) => record.signatory_role === role)
+      .map((record) => ({ ...record, clearance_id: record.id, ...(() => { const student = state.users.find((entry) => entry.id === record.student_user_id); return { full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level }; })() }))
+      .sort((a, b) => ['PENDING', 'HOLD', 'CLEARED'].indexOf(a.status) - ['PENDING', 'HOLD', 'CLEARED'].indexOf(b.status));
+  }
+  const allRequests = joinedRequests(state);
+  if (role === 'Cashier / Finance') {
+    const verifiedPayments = allRequests
+      .filter((request) => request.payment_verified || request.payment_status === 'VERIFIED')
+      .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }))
+      .sort((a, b) => new Date(b.verified_at || 0) - new Date(a.verified_at || 0));
+    queues.paymentVerification = allRequests
+      .filter((request) => request.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_verified && request.payment_status !== 'VERIFIED')
+      .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }));
+    queues.verifiedPayments = verifiedPayments;
+  }
+  if (role === 'Guidance Counselor') queues.goodMoralProcessing = allRequests.filter((request) => request.document_code === 'GOOD-MORAL' && ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING'].includes(request.workflow_stage));
+  if (role === 'Program Head') {
+    queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head').map((record) => {
+      const student = state.users.find((entry) => entry.id === record.student_user_id);
+      const levelTwo = SIGNATORIES.slice(0, 4).map((signatory) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === signatory));
+      return { clearance_id: record.id, student_user_id: record.student_user_id, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
+    });
+  }
+  const data = { role, queues };
+  if (role === 'Registrar') {
+    queues.processing = allRequests;
+    queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
+      const student = state.users.find((entry) => entry.id === record.student_user_id);
+      return { ...record, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
+    });
+    data.queueSettings = { ...state.settings };
+  }
+  if (role === 'I.T.') {
+    const bottlenecks = [];
+    for (const signatory_role of SIGNATORIES) for (const status of ['PENDING', 'HOLD', 'CLEARED']) {
+      const total = state.clearances.filter((record) => record.signatory_role === signatory_role && record.status === status).length;
+      if (total) bottlenecks.push({ signatory_role, status, total });
+    }
+    data.systemGovernance = { bottlenecks, settings: { ...state.settings } };
+  }
+  return data;
+}
+
+function clearanceAction(state, actor, id, status, remarks) {
+  const record = state.clearances.find((item) => item.id === Number(id));
+  if (!record) throw new LocalRuleError('Clearance record was not found.', 404, 'CLEARANCE_NOT_FOUND');
+  if (record.signatory_role !== actor.role || !SIGNATORIES.includes(actor.role)) throw new LocalRuleError('Staff may act only on the clearance signatory matching their own role.', 403, 'SIGNATORY_ROLE_FORBIDDEN');
+  if (!['CLEARED', 'HOLD'].includes(status)) throw new LocalRuleError('Action must be CLEARED or HOLD.', 400, 'INVALID_CLEARANCE_ACTION');
+  if (status === 'HOLD' && (!String(remarks || '').trim() || String(remarks).trim().length > 1000)) throw new LocalRuleError('A hold requires specific deficiency remarks.', 400, 'HOLD_REMARKS_REQUIRED');
+  if (actor.role === 'Registrar' && status === 'CLEARED') {
+    const blockers = SIGNATORIES.slice(0, 6).filter((role) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === role)?.status !== 'CLEARED');
+    if (blockers.length) throw new LocalRuleError('The other six signatories must clear before Registrar sign-off.', 422, 'REGISTRAR_CLEARANCE_PREREQUISITE', blockers.map((signatoryRole) => ({ signatoryRole })));
+  }
+  record.status = status;
+  record.remarks = status === 'HOLD' ? String(remarks).trim() : null;
+  record.acted_by_user_id = actor.id;
+  record.updated_at = new Date().toISOString();
+  addAudit(state, actor, status === 'HOLD' ? 'CLEARANCE_PLACED_ON_HOLD' : 'CLEARANCE_APPROVED', 'clearance_record', record.id, { studentUserId: record.student_user_id, signatoryRole: record.signatory_role, remarks: record.remarks });
+  return record;
+}
+
+function updateStaffRequest(state, actor, id, body) {
+  const request = state.requests.find((item) => item.id === Number(id));
+  if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
+  const doc = state.catalog.find((item) => item.id === request.document_id);
+  const changes = [];
+  if (actor.role === 'Cashier / Finance') {
+    if (!['PAYMENT_VERIFICATION', 'SUBMITTED', 'AWAITING_PAYMENT'].includes(request.workflow_stage)) throw new LocalRuleError('This request is not awaiting payment verification.', 409, 'INVALID_WORKFLOW_STAGE');
+    if (body.payment_verified === true) {
+      const received = Math.round(Number(body.amount_received) * 100);
+      const expected = Math.round(Number(request.computed_total_fee) * 100);
+      if (!Number.isFinite(received) || received !== expected) throw new LocalRuleError('Received payment must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
+      request.payment_verified = true;
+      request.payment_status = 'VERIFIED';
+      request.verified_amount = received / 100;
+      request.verified_by = actor.id;
+      request.verified_at = new Date().toISOString();
+      if (['SUBMITTED', 'AWAITING_PAYMENT'].includes(request.workflow_stage)) request.workflow_stage = 'PAYMENT_VERIFIED';
+      changes.push('payment_verified', 'payment_status', 'verified_amount', 'verified_by', 'verified_at');
+    } else if (body.payment_verified === false) {
+      request.payment_verified = false;
+      request.payment_status = 'REJECTED';
+      changes.push('payment_rejected', 'payment_status');
+    } else throw new LocalRuleError('Select verify or reject.', 400, 'INVALID_PAYMENT_ACTION');
+  } else if (actor.role === 'Guidance Counselor') {
+    if (doc?.processor_role !== 'GUIDANCE' || body.workflow_stage !== 'PROCESSING' || request.workflow_stage !== 'PAYMENT_VERIFICATION' || !request.payment_verified) {
+      throw new LocalRuleError('Good Moral processing starts after verified payment.', 422, 'GOOD_MORAL_PAYMENT_PENDING');
+    }
+    request.workflow_stage = 'PROCESSING';
+    changes.push('workflow_stage');
+  } else if (actor.role === 'Registrar') {
+    if (body.release_window !== undefined) {
+      if (body.release_window !== null && !['09:00-11:00', '14:00-16:00'].includes(body.release_window)) throw new LocalRuleError('Choose a valid release window.', 400, 'INVALID_RELEASE_WINDOW');
+      request.release_window = body.release_window;
+      changes.push('release_window');
+    }
+    if (body.urgent_flag !== undefined) {
+      request.urgent_flag = Boolean(body.urgent_flag);
+      changes.push('urgent_flag');
+    }
+    if (body.workflow_stage !== undefined) {
+      const currentIndex = WORKFLOW_STAGES.indexOf(request.workflow_stage);
+      if (WORKFLOW_STAGES[currentIndex + 1] !== body.workflow_stage) throw new LocalRuleError('Requests advance one workflow stage at a time.', 409, 'INVALID_WORKFLOW_TRANSITION');
+      if (doc?.requires_clearance && request.workflow_stage === 'CLEARANCE_CHECK') {
+        const records = userClearances(state, request.student_user_id);
+        if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven signatories must clear this student before processing can continue.', 422, 'CLEARANCE_INCOMPLETE');
+      }
+      if (body.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_proof_ref) throw new LocalRuleError('A payment proof is required before payment verification.', 422, 'PAYMENT_PROOF_REQUIRED');
+      if (body.workflow_stage === 'PROCESSING' && !request.payment_verified) throw new LocalRuleError('Payment must be verified before processing.', 422, 'PAYMENT_NOT_VERIFIED');
+      if (body.workflow_stage === 'READY_FOR_PICKUP' && (!request.payment_verified || !request.release_window)) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
+      request.workflow_stage = body.workflow_stage;
+      changes.push('workflow_stage');
+    }
+  } else throw new LocalRuleError('Your role cannot update document requests.', 403, 'ROLE_FORBIDDEN');
+  request.updated_at = new Date().toISOString();
+  addAudit(state, actor, 'REQUEST_UPDATED', 'document_request', request.id, { changes, workflowStage: request.workflow_stage });
+  writeStore(state);
+  return request;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+}
+
+function svgPreview(label, subtitle = 'Local demo proof') {
+  const safeLabel = escapeHtml(label);
+  const safeSubtitle = escapeHtml(subtitle);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420"><rect width="720" height="420" fill="#f3f6f9"/><rect x="36" y="36" width="648" height="348" rx="18" fill="#fffefa" stroke="#173d63" stroke-width="4"/><text x="72" y="120" font-family="Arial" font-size="28" fill="#0f2a4a">CMDI · ${safeSubtitle}</text><text x="72" y="210" font-family="Arial" font-size="24" fill="#243247">${safeLabel}</text><text x="72" y="300" font-family="Arial" font-size="18" fill="#47576b">Illustrative local-only preview</text></svg>`;
+  return new Blob([svg], { type: 'image/svg+xml' });
+}
+
+function gfMultiply(left, right) {
+  let result = 0;
+  for (let bit = 7; bit >= 0; bit -= 1) {
+    result = (result << 1) ^ ((result >>> 7) * 0x11d);
+    result ^= ((right >>> bit) & 1) * left;
+  }
+  return result;
+}
+
+function qrCodewords(text) {
+  const bytes = [...new TextEncoder().encode(text)];
+  if (bytes.length > 17) throw new LocalRuleError('Pickup tracking code is too long for the local QR pass.', 500, 'QR_DATA_TOO_LONG');
+  const bits = [];
+  const appendBits = (value, length) => { for (let i = length - 1; i >= 0; i -= 1) bits.push((value >>> i) & 1); };
+  appendBits(0b0100, 4);
+  appendBits(bytes.length, 8);
+  bytes.forEach((byte) => appendBits(byte, 8));
+  appendBits(0, Math.min(4, 152 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((value, bit) => (value << 1) | bit, 0));
+  for (let pad = 0; data.length < 19; pad += 1) data.push(pad % 2 === 0 ? 0xec : 0x11);
+
+  let generator = [1];
+  let root = 1;
+  for (let degree = 0; degree < 7; degree += 1) {
+    const next = Array(generator.length + 1).fill(0);
+    generator.forEach((coefficient, index) => {
+      next[index] ^= coefficient;
+      next[index + 1] ^= gfMultiply(coefficient, root);
+    });
+    generator = next;
+    root = gfMultiply(root, 2);
+  }
+  const remainder = [...data, ...Array(7).fill(0)];
+  for (let i = 0; i < data.length; i += 1) {
+    const factor = remainder[i];
+    if (factor) generator.forEach((coefficient, index) => { remainder[i + index] ^= gfMultiply(coefficient, factor); });
+  }
+  return [...data, ...remainder.slice(data.length)];
+}
+
+function qrMatrix(text) {
+  const size = 21;
+  const matrix = Array.from({ length: size }, () => Array(size).fill(false));
+  const functionCell = Array.from({ length: size }, () => Array(size).fill(false));
+  const setFunction = (x, y, value) => {
+    if (x >= 0 && x < size && y >= 0 && y < size) {
+      matrix[y][x] = Boolean(value);
+      functionCell[y][x] = true;
+    }
+  };
+  const finder = (left, top) => {
+    for (let dy = -1; dy <= 7; dy += 1) for (let dx = -1; dx <= 7; dx += 1) {
+      const x = left + dx;
+      const y = top + dy;
+      const on = dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6
+        && (dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
+      setFunction(x, y, on);
+    }
+  };
+  finder(0, 0); finder(14, 0); finder(0, 14);
+  for (let i = 8; i < 13; i += 1) {
+    setFunction(i, 6, i % 2 === 0);
+    setFunction(6, i, i % 2 === 0);
+  }
+  for (let i = 0; i < 15; i += 1) {
+    if (i < 6) setFunction(8, i, false);
+    else if (i < 8) setFunction(8, i + 1, false);
+    else setFunction(14 - i, 8, false);
+    if (i < 8) setFunction(size - 1 - i, 8, false);
+    else setFunction(8, size - 15 + i, false);
+  }
+  setFunction(8, size - 8, true);
+
+  const codewords = qrCodewords(text);
+  const allBits = codewords.flatMap((byte) => Array.from({ length: 8 }, (_, i) => (byte >>> (7 - i)) & 1));
+  let bitIndex = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vertical = 0; vertical < size; vertical += 1) {
+      const upward = ((right + 1) & 2) === 0;
+      const y = upward ? size - 1 - vertical : vertical;
+      for (let offset = 0; offset < 2; offset += 1) {
+        const x = right - offset;
+        if (functionCell[y][x]) continue;
+        const raw = bitIndex < allBits.length ? allBits[bitIndex++] : 0;
+        matrix[y][x] = Boolean(raw ^ (((x + y) % 2) === 0 ? 1 : 0));
+      }
+    }
+  }
+
+  // Version 1-L, mask 0 format bits with the QR BCH remainder and format mask.
+  const formatData = 0b01000;
+  let remainder = formatData;
+  for (let i = 0; i < 10; i += 1) remainder = (remainder << 1) ^ (((remainder >>> 9) & 1) * 0x537);
+  const format = ((formatData << 10) | remainder) ^ 0x5412;
+  const bit = (i) => ((format >>> i) & 1) !== 0;
+  for (let i = 0; i <= 5; i += 1) matrix[i][8] = bit(i);
+  matrix[7][8] = bit(6); matrix[8][8] = bit(7); matrix[8][7] = bit(8);
+  for (let i = 9; i < 15; i += 1) matrix[8][14 - i] = bit(i);
+  for (let i = 0; i < 8; i += 1) matrix[8][size - 1 - i] = bit(i);
+  for (let i = 8; i < 15; i += 1) matrix[size - 15 + i][8] = bit(i);
+  matrix[size - 8][8] = true;
+  return matrix;
+}
+
+function qrDataUrl(trackingCode) {
+  const matrix = qrMatrix(trackingCode);
+  const cells = [];
+  matrix.forEach((row, y) => row.forEach((on, x) => { if (on) cells.push(`<rect x="${x}" y="${y}" width="1" height="1"/>`); }));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 29 29" shape-rendering="crispEdges"><rect x="-4" y="-4" width="29" height="29" fill="#fff"/><g fill="#0b2038">${cells.join('')}</g></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+function buildPickupPass(state, user, id) {
+  const request = state.requests.find((entry) => entry.id === Number(id) && entry.student_user_id === user.id);
+  if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
+  if (request.workflow_stage !== 'READY_FOR_PICKUP') throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
+  const document = state.catalog.find((entry) => entry.id === request.document_id);
+  const verificationData = `${request.tracking_code}|${user.id}|${Date.now()}`;
+  return { trackingCode: request.tracking_code, studentName: user.full_name, documentName: document?.name, releaseWindow: request.release_window, verificationData, qrDataUrl: qrDataUrl(request.tracking_code), localDemo: true };
+}
+
+function clearanceCopy(state, user) {
+  const records = userClearances(state, user.id);
+  const blockers = records.filter((record) => record.status !== 'CLEARED');
+  if (records.length !== 7 || blockers.length) throw new LocalRuleError('The Student Copy of Clearance is available after all seven signatories clear the record.', 422, 'CLEARANCE_INCOMPLETE', blockers);
+  const rows = records.map((record) => `<tr><th>${escapeHtml(record.signatory_role)}</th><td>${escapeHtml(record.status)}</td><td>${escapeHtml(new Date(record.updated_at).toLocaleString())}</td></tr>`).join('');
+  return new Blob([`<!doctype html><html lang="en"><meta charset="utf-8"><title>Student Copy of Clearance</title><style>body{font:16px Arial;margin:2rem;color:#172033}table{border-collapse:collapse;width:100%}th,td{border:1px solid #9aa4b2;padding:.7rem;text-align:left}</style><h1>CMDI Student Copy of Clearance</h1><p>${escapeHtml(user.full_name)} · ${escapeHtml(user.school_or_emp_id)}</p><table><thead><tr><th>Signatory</th><th>Status</th><th>Last updated</th></tr></thead><tbody>${rows}</tbody></table></html>`], { type: 'text/html' });
+}
+
+function staffDirectory(state) {
+  return state.users.filter((user) => user.portal_type === 'staff').map((user) => ({
+    id: user.id, full_name: user.full_name, school_or_emp_id: user.school_or_emp_id,
+    email: user.email, role: user.role, is_active: user.is_active,
+  }));
+}
+
+function adminAudit(state, search, limit) {
+  const term = String(search || '').toLowerCase();
+  return state.audit_logs.filter((entry) => !term || JSON.stringify(entry).toLowerCase().includes(term)).slice(0, Math.min(200, Math.max(1, Number(limit) || 100)));
+}
+
+function dispatch(portal, path, method, body, token) {
+  const normalizedPath = path.split('?')[0];
+  const query = new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '');
+  if (normalizedPath === '/auth/student/register' && method === 'POST' && portal === 'student') return register('student', body);
+  if (normalizedPath === '/auth/student/login' && method === 'POST' && portal === 'student') return login('student', body);
+  if (normalizedPath === '/auth/admin/register' && method === 'POST' && portal === 'admin') return register('staff', body);
+  if (normalizedPath === '/auth/admin/login' && method === 'POST' && portal === 'admin') return login('staff', body);
+
+  if (portal === 'student') {
+    const { state, user } = currentUser('student', token);
+    if (normalizedPath === '/student/dashboard' && method === 'GET') return studentDashboard(state, user);
+    if (normalizedPath === '/documents' && method === 'GET') {
+      const documents = state.catalog.filter((item) => item.eligible_program === 'BOTH' || item.eligible_program === user.program_level).map((item) => ({ ...item,
+        processing_days_label: item.code === 'TOR' && state.settings.peak_season_tor ? '16–60 working days (Peak Season)' : item.processing_days_label }));
+      return { documents, peakSeasonTor: Boolean(state.settings.peak_season_tor) };
+    }
+    if (normalizedPath === '/student/requests' && method === 'POST') return createStudentRequest(state, user, body);
+    if (normalizedPath === '/student/clearance/copy' && method === 'GET') return clearanceCopy(state, user);
+    const pickupMatch = /^\/student\/requests\/(\d+)\/pickup-pass$/.exec(normalizedPath);
+    if (pickupMatch && method === 'GET') return buildPickupPass(state, user, pickupMatch[1]);
+  }
+
+  if (portal === 'admin') {
+    const { state, user } = currentUser('staff', token);
+    if (normalizedPath === '/staff/workspace' && method === 'GET') return getStaffWorkspace(state, user);
+    const clearanceMatch = /^\/staff\/clearance\/(\d+)$/.exec(normalizedPath);
+    if (clearanceMatch && method === 'PATCH') {
+      const clearance = clearanceAction(state, user, clearanceMatch[1], body?.status, body?.remarks);
+      writeStore(state);
+      return { clearance };
+    }
+    if (normalizedPath === '/staff/clearance/bulk' && method === 'POST') {
+      if (!Array.isArray(body?.clearanceIds) || !body.clearanceIds.length) throw new LocalRuleError('Choose clearance records to approve.', 400, 'INVALID_CLEARANCE_IDS');
+      const status = body.status || 'CLEARED';
+      if (!['CLEARED', 'HOLD'].includes(status)) throw new LocalRuleError('Bulk action must be CLEARED or HOLD.', 400, 'INVALID_CLEARANCE_ACTION');
+      if (status === 'HOLD' && (!String(body.remarks || '').trim() || String(body.remarks).trim().length > 1000)) throw new LocalRuleError('A bulk hold requires itemized deficiency remarks.', 400, 'HOLD_REMARKS_REQUIRED');
+      const copy = structuredClone(state);
+      const ids = [...new Set(body.clearanceIds.map(Number))];
+      const own = ids.map((id) => copy.clearances.find((record) => record.id === id)).filter((record) => record && record.signatory_role === user.role);
+      const skippedIds = ids.filter((id) => !own.some((record) => record.id === id));
+      for (const record of own) clearanceAction(copy, user, record.id, status, body.remarks);
+      writeStore(copy);
+      return { updatedIds: own.map((record) => record.id), approvedIds: status === 'CLEARED' ? own.map((record) => record.id) : [], heldIds: status === 'HOLD' ? own.map((record) => record.id) : [], skippedIds };
+    }
+    const staffRequest = /^\/staff\/requests\/(\d+)$/.exec(normalizedPath);
+    if (staffRequest && method === 'PATCH') return updateStaffRequest(state, user, staffRequest[1], body || {});
+    const proof = /^\/staff\/requests\/(\d+)\/files\/payment_proof$/.exec(normalizedPath);
+    if (proof && method === 'GET') {
+      const request = state.requests.find((entry) => entry.id === Number(proof[1]));
+      if (!request?.payment_proof_ref) throw new LocalRuleError('This request has no payment proof.', 404, 'PROOF_NOT_FOUND');
+      return svgPreview(request.payment_proof_ref.name, 'Demo payment proof');
+    }
+    if (normalizedPath === '/admin/staff-directory' && method === 'GET') {
+      if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can view staff account controls.', 403, 'ROLE_FORBIDDEN');
+      return { accounts: staffDirectory(state) };
+    }
+    const accountStatus = /^\/admin\/staff-directory\/(\d+)\/status$/.exec(normalizedPath);
+    if (accountStatus && method === 'PATCH') {
+      if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can change staff access.', 403, 'ROLE_FORBIDDEN');
+      const account = state.users.find((entry) => entry.id === Number(accountStatus[1]) && entry.portal_type === 'staff');
+      if (!account) throw new LocalRuleError('Staff account was not found.', 404, 'ACCOUNT_NOT_FOUND');
+      if (account.id === user.id && body?.is_active === false) throw new LocalRuleError('You cannot deactivate your own account.', 422, 'SELF_DEACTIVATION_FORBIDDEN');
+      account.is_active = Boolean(body?.is_active);
+      addAudit(state, user, account.is_active ? 'STAFF_ACCOUNT_ACTIVATED' : 'STAFF_ACCOUNT_DEACTIVATED', 'user', account.id);
+      writeStore(state);
+      return { account: { id: account.id, is_active: account.is_active } };
+    }
+    if (normalizedPath === '/admin/settings' && method === 'PATCH') {
+      if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can change system settings.', 403, 'ROLE_FORBIDDEN');
+      if (!/^\d{2}:\d{2}:00$/.test(body?.cutoff_start || '') || !/^\d{2}:\d{2}:00$/.test(body?.cutoff_end || '') || body.cutoff_start >= body.cutoff_end) throw new LocalRuleError('Cut-off start must be earlier than the end.', 400, 'INVALID_CUTOFF');
+      state.settings.cutoff_start = body.cutoff_start;
+      state.settings.cutoff_end = body.cutoff_end;
+      state.settings.peak_season_tor = Boolean(body.peak_season_tor);
+      state.settings.updated_by_user_id = user.id;
+      addAudit(state, user, 'SYSTEM_SETTINGS_UPDATED', 'system_settings', 1, { ...state.settings });
+      writeStore(state);
+      return { settings: { ...state.settings } };
+    }
+    if (normalizedPath === '/admin/audit-log' && method === 'GET') {
+      if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can view the audit log.', 403, 'ROLE_FORBIDDEN');
+      return { entries: adminAudit(state, query.get('search'), query.get('limit')) };
+    }
+    if (normalizedPath === '/admin/reset-demo-data' && method === 'POST') {
+      if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can reset demo data.', 403, 'ROLE_FORBIDDEN');
+      const fresh = seedState();
+      const freshActor = fresh.users.find((entry) => entry.email === user.email);
+      addAudit(fresh, freshActor, 'DEMO_DATA_RESET', 'system', 1);
+      writeStore(fresh);
+      localStorage.removeItem(STUDENT_CLEARANCE_READ_KEY);
+      return { reset: true };
+    }
+  }
+  throw new LocalRuleError('No offline demo handler exists for this action.', 404, 'LOCAL_ROUTE_NOT_FOUND');
+}
+
+export async function localRequest(portal, path, options = {}) {
+  const { method = 'GET', body, responseType = 'json', token } = options;
+  if (options.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+  const data = dispatch(portal, path, method.toUpperCase(), body, token);
+  if (responseType === 'blob') {
+    if (!(data instanceof Blob)) throw new LocalRuleError('The local response is not a file.', 500, 'INVALID_LOCAL_RESPONSE');
+    return data;
+  }
+  if (responseType === 'text') return String(data);
+  return data;
+}
+
+export function resetLocalDemoStore() {
+  writeStore(seedState());
+}
+
+// Create the shared local demo database as soon as either portal module loads.
+readStore();
