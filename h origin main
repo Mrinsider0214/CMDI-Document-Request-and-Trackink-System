@@ -1,0 +1,14 @@
+warning: in the working copy of 'public/admin.html', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/public/admin.html b/public/admin.html[m
+[1mindex ea4771b..7d299d4 100644[m
+[1m--- a/public/admin.html[m
+[1m+++ b/public/admin.html[m
+[36m@@ -7,7 +7,7 @@[m
+   <meta name="description" content="CMDI role-scoped work queues and system governance.">[m
+   <title>Staff Workspace | CMDI</title>[m
+   <link rel="stylesheet" href="./css/admin.css">[m
+[31m-  <script src="./js/shared/supabaseConfig.js"></script>[m
+[32m+[m[32m  <script src="./js/supabaseConfig.js"></script>[m
+   <script type="module" src="./js/admin/main.js"></script>[m
+ </head>[m
+ <body>[m

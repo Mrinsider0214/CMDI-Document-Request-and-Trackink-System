@@ -19,7 +19,6 @@ const WORKFLOW_STAGES = Object.freeze([
 ]);
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@cmdi\.edu\.ph$/i;
 const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
-const DEMO_PASSWORD = 'correct horse battery staple';
 const DEFAULT_STAFF_PASSWORD = '1234567890';
 const DEFAULT_STAFF_ACCOUNTS = Object.freeze([
   ['Guidance Counselor', 'guidance@cmdi.edu.ph', 'Alicia Santos', 'EMP-001'],
@@ -42,14 +41,10 @@ export class LocalRuleError extends Error {
 }
 
 function seedState() {
-  const roles = [
-    ...DEFAULT_STAFF_ACCOUNTS,
-    ['I.T.', 'it@cmdi.edu.ph', 'Hector Lim', 'EMP-008'],
-  ];
   const users = [
-    ...roles.map(([role, email, full_name, school_or_emp_id], index) => ({
+    ...DEFAULT_STAFF_ACCOUNTS.map(([role, email, full_name, school_or_emp_id], index) => ({
       id: index + 1, role, email, full_name, school_or_emp_id,
-      password: index < DEFAULT_STAFF_ACCOUNTS.length ? DEFAULT_STAFF_PASSWORD : DEMO_PASSWORD,
+      password: DEFAULT_STAFF_PASSWORD,
       portal_type: 'staff', program_level: null,
       strand_or_course: null, is_active: true,
     })),
@@ -76,8 +71,8 @@ function seedState() {
   return {
     version: 1,
     settings: { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: false, non_working_days: [] },
-    users, catalog, clearances: [], requests: [], audit_logs: [],
-    counters: { user: 9, clearance: 1, request: 1, audit: 1 },
+    users, catalog, students: [], clearances: [], requests: [], payments: [], notifications: [], audit_logs: [],
+    counters: { user: 8, clearance: 1, request: 1, audit: 1 },
   };
 }
 
@@ -641,13 +636,6 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 }
 
-function svgPreview(label, subtitle = 'Local demo proof') {
-  const safeLabel = escapeHtml(label);
-  const safeSubtitle = escapeHtml(subtitle);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420"><rect width="720" height="420" fill="#f3f6f9"/><rect x="36" y="36" width="648" height="348" rx="18" fill="#fffefa" stroke="#173d63" stroke-width="4"/><text x="72" y="120" font-family="Arial" font-size="28" fill="#0f2a4a">CMDI · ${safeSubtitle}</text><text x="72" y="210" font-family="Arial" font-size="24" fill="#243247">${safeLabel}</text><text x="72" y="300" font-family="Arial" font-size="18" fill="#47576b">Illustrative local-only preview</text></svg>`;
-  return new Blob([svg], { type: 'image/svg+xml' });
-}
-
 function gfMultiply(left, right) {
   let result = 0;
   for (let bit = 7; bit >= 0; bit -= 1) {
@@ -769,7 +757,7 @@ function buildPickupPass(state, user, id) {
   if (request.workflow_stage !== 'READY_FOR_PICKUP') throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
   const document = state.catalog.find((entry) => entry.id === request.document_id);
   const verificationData = `${request.tracking_code}|${user.id}|${Date.now()}`;
-  return { trackingCode: request.tracking_code, studentName: user.full_name, documentName: document?.name, releaseWindow: request.release_window, verificationData, qrDataUrl: qrDataUrl(request.tracking_code), localDemo: true };
+  return { trackingCode: request.tracking_code, studentName: user.full_name, documentName: document?.name, releaseWindow: request.release_window, verificationData, qrDataUrl: qrDataUrl(request.tracking_code) };
 }
 
 function clearanceCopy(state, user) {
@@ -842,7 +830,7 @@ function dispatch(portal, path, method, body, token) {
     if (proof && method === 'GET') {
       const request = state.requests.find((entry) => entry.id === Number(proof[1]));
       if (!request?.payment_proof_ref) throw new LocalRuleError('This request has no payment proof.', 404, 'PROOF_NOT_FOUND');
-      return svgPreview(request.payment_proof_ref.name, 'Demo payment proof');
+      throw new LocalRuleError('Payment proof file storage is unavailable for this record.', 501, 'PAYMENT_PROOF_STORAGE_UNAVAILABLE');
     }
     if (normalizedPath === '/admin/staff-directory' && method === 'GET') {
       if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can view staff account controls.', 403, 'ROLE_FORBIDDEN');
@@ -877,8 +865,6 @@ function dispatch(portal, path, method, body, token) {
     if (normalizedPath === '/admin/reset-demo-data' && method === 'POST') {
       if (user.role !== 'I.T.') throw new LocalRuleError('Only I.T. can reset demo data.', 403, 'ROLE_FORBIDDEN');
       const fresh = seedState();
-      const freshActor = fresh.users.find((entry) => entry.email === user.email);
-      addAudit(fresh, freshActor, 'DEMO_DATA_RESET', 'system', 1);
       writeStore(fresh);
       localStorage.removeItem(STUDENT_CLEARANCE_READ_KEY);
       return { reset: true };

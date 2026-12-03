@@ -51,7 +51,7 @@ function render(container, workspace, accounts = [], audit = []) {
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Staff RBAC directory</h2><p class="panel-description">Activate or deactivate access while keeping each account assigned to its existing role.</p></div><span class="role-pill">' + accounts.length + ' accounts</span></header>' +
     renderDirectory(accounts) + '</section>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">System audit log</h2><p class="panel-description">Search actions, records, and logged change details.</p></div></header><div class="table-toolbar"><label class="sr-only" for="audit-search">Search audit log</label><input id="audit-search" type="search" placeholder="Search actions, targets, details"><button id="audit-search-button" class="button button-secondary button-small" type="button">Search</button><button id="audit-refresh" class="button button-secondary button-small" type="button">Refresh</button></div><div id="audit-results">' + renderAudit(audit) + '</div></section>' +
-    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Local demo data</h2><p class="panel-description">Restore seeded accounts, requests, clearances, settings, and the catalog in this browser.</p></div><button id="reset-demo-data" class="button button-danger button-small" type="button">Reset Demo Data</button></header></section>';
+    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Reset CMDI data</h2><p class="panel-description">Restore staff accounts, settings, and the catalog. Requests, clearances, and audit history will be empty.</p></div><button id="reset-demo-data" class="button button-danger button-small" type="button">Reset CMDI Data</button></header></section>';
 
   if (!container.dataset.itBound) {
     container.dataset.itBound = 'true';
@@ -98,13 +98,13 @@ function render(container, workspace, accounts = [], audit = []) {
       if (event.target.closest('#audit-search-button')) await loadAudit(container);
       if (event.target.closest('#audit-refresh')) await loadAudit(container);
       if (event.target.closest('#reset-demo-data')) {
-        if (!window.confirm('Reset all local demo data? This removes browser registrations and changes.')) return;
+        if (!window.confirm('Reset CMDI data? This removes registrations and changes, then restores staff accounts, settings, and the catalog with empty requests, clearances, and audit history.')) return;
         try {
           await apiRequest('/admin/reset-demo-data', { method: 'POST' });
           await load(container);
-          setNotice(container, 'Demo data has been restored in this browser.', 'success');
+          setNotice(container, 'CMDI data reset. Requests, clearances, and audit history are empty.', 'success');
         } catch (error) {
-          setNotice(container, error.message || 'Demo data could not be reset.', 'error');
+          setNotice(container, error.message || 'CMDI data could not be reset.', 'error');
         }
       }
     });

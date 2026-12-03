@@ -27,12 +27,15 @@ export function renderClearance(records = []) {
   list.innerHTML = renderClearanceCards(records);
   state.classList.add('hidden');
   document.getElementById('download-clearance').disabled = !allCleared;
-  document.getElementById('clearance-download-status').textContent = allCleared
-    ? 'All seven signatories are cleared. Your print-friendly copy is ready.'
-    : records.filter((record) => record.status === 'CLEARED').length + ' of 7 signatories are cleared. The download becomes available when all seven are cleared.';
+  document.getElementById('clearance-download-status').textContent = !records.length
+    ? '0 clearance records. Records will appear after registration.'
+    : allCleared
+      ? 'All seven signatories are cleared. Your print-friendly copy is ready.'
+      : records.filter((record) => record.status === 'CLEARED').length + ' of 7 signatories are cleared. The download becomes available when all seven are cleared.';
 }
 
 export function renderClearanceCards(records = [], { compact = false } = {}) {
+  if (!records.length) return '<li class="state state-empty">0 clearance records.</li>';
   const byRole = new Map(records.map((record) => [record.signatory_role, record]));
   return SIGNATORIES.map((role) => {
     const record = byRole.get(role);

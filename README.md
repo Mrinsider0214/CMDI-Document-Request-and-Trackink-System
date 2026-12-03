@@ -4,9 +4,9 @@
 
 ## Browser-only demo
 
-The Student and Admin/Staff pages run as a local browser demo without Node.js or MySQL. Start VS Code Live Server from the project root and open `http://127.0.0.1:5500/public/student.html` or `http://127.0.0.1:5500/public/admin.html`. The first page load seeds the catalog, accounts, clearances, requests, settings, and audit entries into this browser's `localStorage`.
+The Student and Admin/Staff pages can run in browser-only mode without Node.js or MySQL. Start VS Code Live Server from the project root and open `http://127.0.0.1:5500/public/student.html` or `http://127.0.0.1:5500/public/admin.html`. The first page load seeds the catalog and seven default staff signatory accounts into this browser's `localStorage`; student, request, clearance, payment, notification, and audit arrays start empty.
 
-All demo accounts use `correct horse battery staple`; the account emails are listed in the demo credentials table below. Sign in as `it@cmdi.edu.ph` and use **Reset Demo Data** to restore the seed records. Browser demo data is local to the current browser origin and can be edited through browser developer tools, so this mode is for demonstrations only and is not a security boundary or suitable for real records.
+The seven default staff signatory accounts below use `1234567890`. Browser-only state is local to the current browser origin and can be edited through browser developer tools, so this mode is not a security boundary or suitable for real records. An authorized I.T. staff account can use **Reset CMDI Data** to restore the staff accounts, catalog, settings, and empty workflow arrays.
 
 The Node/MySQL setup below is for the included backend development environment. The browser-only portal adapters use local storage and do not send requests to that backend.
 
@@ -39,7 +39,7 @@ The Node/MySQL setup below is for the included backend development environment. 
 
 1. Install Node.js 20 or later and MySQL 8.0.16 or later. MySQL 8.0.16+ enforces the schema's `CHECK` constraints. Open this project folder in VS Code.
 2. Start MySQL. In VS Code, open the integrated terminal and select PowerShell or use MySQL Workbench.
-3. Create the database and load the catalog and demo accounts. With MySQL Workbench, open and run `database/schema.sql` first, then open and run `database/seed.sql`. The scripts create the `cmdi_tracking` database and seed the demo records.
+3. Create the database and load the catalog and seven default staff accounts. With MySQL Workbench, open and run `database/schema.sql` first, then open and run `database/seed.sql`. The seed does not insert student, clearance, request, or audit rows.
 4. Create a dedicated local database user after the database exists. In a MySQL session with account administration privileges, run:
 
    ```sql
@@ -55,9 +55,9 @@ The Node/MySQL setup below is for the included backend development environment. 
 
 To load SQL files from a PowerShell terminal instead of Workbench, run `Get-Content -Raw .\database\schema.sql | mysql -u root -p` and then `Get-Content -Raw .\database\seed.sql | mysql -u root -p`.
 
-## Demo credentials — DEMO ONLY
+## Default browser staff accounts
 
-Every seeded account uses the demo-only password `correct horse battery staple`. The database stores its bcrypt hash with cost 12. These credentials and records are for local demonstration only; replace or remove them before using real institutional data.
+The browser-only state stores the initial password as `1234567890`. Existing accounts and passwords are preserved by the idempotent seeder.
 
 | Account type | Role / program | Email |
 | --- | --- | --- |
@@ -68,12 +68,6 @@ Every seeded account uses the demo-only password `correct horse battery staple`.
 | Staff | Cashier / Finance | cashier@cmdi.edu.ph |
 | Staff | Program Head | programhead@cmdi.edu.ph |
 | Staff | Registrar | registrar@cmdi.edu.ph |
-| Staff | I.T. | it@cmdi.edu.ph |
-| Student | SHS · STEM | iris.delacruz@cmdi.edu.ph |
-| Student | SHS · ABM | joshua.villanueva@cmdi.edu.ph |
-| Student | College · BSIS | katrina.bautista@cmdi.edu.ph |
-| Student | College · BSIS | luis.aquino@cmdi.edu.ph |
-| Student | College · BSIS | maria.torres@cmdi.edu.ph |
 
 ## Implemented assumptions
 
