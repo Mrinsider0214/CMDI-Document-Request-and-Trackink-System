@@ -7,6 +7,7 @@
   <meta name="description" content="CMDI role-scoped work queues and system governance.">
   <title>Staff Workspace | CMDI</title>
   <link rel="stylesheet" href="./css/admin.css">
+  <script src="./js/shared/supabaseConfig.js"></script>
   <script type="module" src="./js/admin/main.js"></script>
 </head>
 <body>
@@ -51,7 +52,7 @@
         <span class="topbar-divider" aria-hidden="true"></span>
         <span class="role-pill" id="active-role"></span>
       </div>
-      <div class="topbar-right"><span id="account-label" class="account-label"></span><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
+      <div class="topbar-right"><span id="account-label" class="account-label"></span><button id="sync-store" class="button button-secondary button-small" type="button" aria-label="Refresh shared CMDI data" onclick="window.location.reload()">Sync</button><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
     </header>
     <main id="main-content" class="admin-main">
       <header class="workspace-header"><div><h1 id="workspace-title" class="workspace-title">Workspace</h1><p id="workspace-subtitle" class="workspace-subtitle">Loading your assigned queue…</p></div><div id="workspace-toolbar" class="workspace-toolbar"></div></header>

@@ -1,4 +1,4 @@
-import { localRequest, LocalRuleError } from '../local-demo-store.js';
+import { localRequest, LocalRuleError, refreshSharedStore } from '../local-demo-store.js';
 
 const TOKEN_KEY = 'cmdi_staff_token';
 const USER_KEY = 'cmdi_staff_user';
@@ -35,6 +35,8 @@ export function logout(reason = 'signed-out') {
   clearSession();
   window.dispatchEvent(new CustomEvent('cmdi:staff-logout', { detail: { reason } }));
 }
+
+export { refreshSharedStore };
 
 export async function apiRequest(path, { method = 'GET', body, responseType = 'json', authenticated = true, signal } = {}) {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new TypeError('Offline route must start with /.');

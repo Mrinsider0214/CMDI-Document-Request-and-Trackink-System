@@ -1,4 +1,7 @@
 const STORE_KEY = 'cmdi_offline_demo_store_v1';
+const SUPABASE_STORE_KEY = 'main_db';
+let remoteReady = null;
+let writeQueue = Promise.resolve();
 const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 const STAFF_ROLES = Object.freeze([
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
@@ -143,7 +146,79 @@ function readStore() {
 function writeStore(state) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch { throw new LocalRuleError('Browser storage is unavailable or full. Clear this site’s storage and reload.', 507, 'LOCAL_STORAGE_UNAVAILABLE'); }
+  persistSharedStore(state);
   return state;
+}
+
+function supabaseConfigured() {
+  return typeof window.SUPABASE_URL === 'string' && typeof window.SUPABASE_PUBLISHABLE_KEY === 'string'
+    && window.SUPABASE_PUBLISHABLE_KEY.startsWith('sb_publishable_');
+}
+
+function validSharedState(state) {
+  return state?.version === 1 && Array.isArray(state.users) && Array.isArray(state.catalog)
+    && Array.isArray(state.clearances) && Array.isArray(state.requests);
+}
+
+function persistSharedStore(state) {
+  if (!supabaseConfigured()) return;
+  const snapshot = JSON.stringify(state);
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
+    const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?on_conflict=store_key`, {
+      method: 'POST',
+      headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, store_data: JSON.parse(snapshot) }),
+    });
+    if (!response.ok) throw new Error(`Supabase store write failed (${response.status}).`);
+  }).catch((error) => console.warn('[CMDI] Supabase sync failed:', error.message));
+}
+
+async function writeRemoteNow(state) {
+  if (!supabaseConfigured()) return;
+  const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?on_conflict=store_key`, {
+    method: 'POST',
+    headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+    body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, store_data: state }),
+  });
+  if (!response.ok) throw new Error(`Supabase store seed failed (${response.status}).`);
+}
+
+async function fetchRemoteStore() {
+  if (!supabaseConfigured()) return null;
+  const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?store_key=eq.${SUPABASE_STORE_KEY}&select=store_key,store_data`, {
+    headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY },
+  });
+  if (!response.ok) throw new Error(`Supabase store read failed (${response.status}).`);
+  const rows = await response.json();
+  return Array.isArray(rows) ? rows[0]?.store_data || null : null;
+}
+
+export async function initializeSharedStore() {
+  if (!remoteReady) remoteReady = (async () => {
+    try {
+      const remote = await fetchRemoteStore();
+      if (validSharedState(remote)) {
+        localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+        return remote;
+      }
+      const seeded = readStore();
+      await writeRemoteNow(seeded);
+      return seeded;
+    } catch (error) {
+      console.warn('[CMDI] Using cached CMDI state; Supabase is unavailable:', error.message);
+      return readStore();
+    }
+  })();
+  return remoteReady;
+}
+
+export async function refreshSharedStore() {
+  await initializeSharedStore();
+  const remote = await fetchRemoteStore();
+  if (!validSharedState(remote)) return false;
+  localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+  window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
+  return true;
 }
 
 function nextId(state, kind) {
@@ -800,7 +875,9 @@ function dispatch(portal, path, method, body, token) {
 export async function localRequest(portal, path, options = {}) {
   const { method = 'GET', body, responseType = 'json', token } = options;
   if (options.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+  await initializeSharedStore();
   const data = dispatch(portal, path, method.toUpperCase(), body, token);
+  await writeQueue;
   if (responseType === 'blob') {
     if (!(data instanceof Blob)) throw new LocalRuleError('The local response is not a file.', 500, 'INVALID_LOCAL_RESPONSE');
     return data;

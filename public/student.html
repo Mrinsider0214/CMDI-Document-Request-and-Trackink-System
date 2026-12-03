@@ -7,6 +7,7 @@
   <meta name="description" content="CMDI student and alumni document request and tracking portal.">
   <title>Student &amp; Alumni Portal | CMDI</title>
   <link rel="stylesheet" href="./css/student.css">
+  <script src="./js/shared/supabaseConfig.js"></script>
   <script type="module" src="./js/student/main.js"></script>
 </head>
 <body>
@@ -63,7 +64,7 @@
   <div id="app-view" class="app-shell hidden">
     <header class="app-header">
       <div class="brand-lockup"><span class="brand-mark" aria-hidden="true">C</span><span><span class="brand-name">CMDI STUDENT &amp; ALUMNI</span><br><span class="brand-caption">Documents · Clearances · Pickup</span></span></div>
-      <div class="header-actions"><span id="user-greeting" class="user-greeting"></span><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
+      <div class="header-actions"><span id="user-greeting" class="user-greeting"></span><button id="sync-store" class="button button-secondary button-small" type="button" aria-label="Refresh shared CMDI data">Sync</button><button id="sign-out" class="button button-secondary button-small" type="button">Sign Out</button></div>
     </header>
 
     <main id="main-content" class="page-main">

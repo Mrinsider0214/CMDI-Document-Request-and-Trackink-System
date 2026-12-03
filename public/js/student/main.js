@@ -1,5 +1,5 @@
 import { initAuth } from './auth.js';
-import { apiRequest } from './api.js';
+import { apiRequest, refreshSharedStore } from './api.js';
 import {
   renderDashboard, renderDashboardLoading, showDashboardError, updateManilaClock,
 } from './dashboard.js';
@@ -104,7 +104,7 @@ function startLiveUpdates() {
   if (refreshTimer) window.clearInterval(refreshTimer);
   refreshTimer = window.setInterval(() => {
     if (!document.getElementById('app-view').classList.contains('hidden')) {
-      refreshDashboard().catch(() => {});
+      refreshSharedStore().then(() => refreshDashboard()).catch(() => {});
     }
   }, 60_000);
 }
@@ -119,5 +119,20 @@ document.addEventListener('DOMContentLoaded', () => {
     showDashboardError(event.detail);
   });
   initAuth(enterDashboard);
+  document.getElementById('sync-store')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await refreshSharedStore();
+      await refreshDashboard();
+      button.textContent = 'Synced';
+      window.setTimeout(() => { button.textContent = 'Sync'; }, 1500);
+    } catch {
+      button.textContent = 'Retry';
+      window.setTimeout(() => { button.textContent = 'Sync'; }, 2000);
+    } finally {
+      button.disabled = false;
+    }
+  });
   switchTab(activeTab);
 });
