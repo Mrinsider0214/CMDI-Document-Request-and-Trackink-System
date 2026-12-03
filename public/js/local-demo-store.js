@@ -41,24 +41,10 @@ export class LocalRuleError extends Error {
   }
 }
 
-function isoDaysAgo(days, hour = 9) {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  date.setHours(hour, 0, 0, 0);
-  return date.toISOString();
-}
-
 function seedState() {
   const roles = [
     ...DEFAULT_STAFF_ACCOUNTS,
     ['I.T.', 'it@cmdi.edu.ph', 'Hector Lim', 'EMP-008'],
-  ];
-  const students = [
-    { email: 'iris.delacruz@cmdi.edu.ph', full_name: 'Iris Dela Cruz', school_or_emp_id: 'SHS-2026-001', program_level: 'SHS', strand_or_course: 'TVL-ICT' },
-    { email: 'joshua.villanueva@cmdi.edu.ph', full_name: 'Joshua Villanueva', school_or_emp_id: 'SHS-2026-002', program_level: 'SHS', strand_or_course: 'ABM' },
-    { email: 'katrina.bautista@cmdi.edu.ph', full_name: 'Katrina Bautista', school_or_emp_id: 'COL-2026-001', program_level: 'COLLEGE', strand_or_course: 'BSIS' },
-    { email: 'luis.aquino@cmdi.edu.ph', full_name: 'Luis Aquino', school_or_emp_id: 'COL-2026-002', program_level: 'COLLEGE', strand_or_course: 'BSE' },
-    { email: 'maria.torres@cmdi.edu.ph', full_name: 'Maria Torres', school_or_emp_id: 'COL-2026-003', program_level: 'COLLEGE', strand_or_course: 'BSA' },
   ];
   const users = [
     ...roles.map(([role, email, full_name, school_or_emp_id], index) => ({
@@ -66,10 +52,6 @@ function seedState() {
       password: index < DEFAULT_STAFF_ACCOUNTS.length ? DEFAULT_STAFF_PASSWORD : DEMO_PASSWORD,
       portal_type: 'staff', program_level: null,
       strand_or_course: null, is_active: true,
-    })),
-    ...students.map((student, index) => ({
-      id: index + 9, ...student, password: DEMO_PASSWORD,
-      portal_type: 'student', role: 'STUDENT_ALUMNI', is_active: true,
     })),
   ];
   const catalog = [
@@ -91,35 +73,11 @@ function seedState() {
     id: index + 1, code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee,
     eligible_program, requires_clearance, processor_role: code === 'GOOD-MORAL' ? 'GUIDANCE' : 'REGISTRAR',
   }));
-  let nextClearanceId = 1;
-  const clearances = students.flatMap((student, studentIndex) => SIGNATORIES.map((signatory_role, roleIndex) => {
-    let status = 'PENDING';
-    let remarks = null;
-    if (studentIndex === 1 && ['Librarian', 'Research'].includes(signatory_role)) {
-      status = 'HOLD';
-      remarks = signatory_role === 'Librarian' ? 'Unreturned library book' : 'Pending research requirement';
-    } else if (studentIndex === 2) status = 'CLEARED';
-    else if (studentIndex === 3 && ['Guidance Counselor', 'OSAS'].includes(signatory_role)) status = 'CLEARED';
-    return {
-      id: nextClearanceId++, student_user_id: studentIndex + 9, signatory_role,
-      status, remarks, acted_by_user_id: status === 'PENDING' ? null : 1,
-      updated_at: isoDaysAgo(studentIndex === 2 ? 3 : roleIndex % 5, 9 + (roleIndex % 6)),
-    };
-  }));
-  const requests = [
-    { id: 1, tracking_code: 'CMDI-2026-000101', student_user_id: 9, document_id: 1, quantity: 1, computed_total_fee: 100, claiming_mode: 'SELF', workflow_stage: 'SUBMITTED', queued_for_next_day: true, urgent_flag: false, release_window: null, payment_verified: false, payment_proof_ref: { name: 'demo-payment.jpg', type: 'image/jpeg', size: 24576 }, created_at: isoDaysAgo(0, 13) },
-    { id: 2, tracking_code: 'CMDI-2026-000102', student_user_id: 10, document_id: 14, quantity: 1, computed_total_fee: 95, claiming_mode: 'SELF', workflow_stage: 'CLEARANCE_CHECK', queued_for_next_day: false, urgent_flag: true, release_window: null, payment_verified: false, payment_proof_ref: { name: 'demo-proof.png', type: 'image/png', size: 12500 }, created_at: isoDaysAgo(1, 9) },
-    { id: 3, tracking_code: 'CMDI-2026-000103', student_user_id: 11, document_id: 11, quantity: 2, computed_total_fee: 300, claiming_mode: 'REPRESENTATIVE', auth_letter_ref: { name: 'authorization.pdf', type: 'application/pdf', size: 12000 }, rep_id_ref: { name: 'representative-id.jpg', type: 'image/jpeg', size: 9000 }, student_id_ref: { name: 'student-id.jpg', type: 'image/jpeg', size: 8500 }, workflow_stage: 'PAYMENT_VERIFICATION', queued_for_next_day: false, urgent_flag: false, release_window: null, payment_verified: false, payment_proof_ref: { name: 'payment-proof.pdf', type: 'application/pdf', size: 18000 }, created_at: isoDaysAgo(2, 10) },
-    { id: 4, tracking_code: 'CMDI-2026-000104', student_user_id: 11, document_id: 3, quantity: 1, computed_total_fee: 135, claiming_mode: 'SELF', workflow_stage: 'PROCESSING', queued_for_next_day: false, urgent_flag: false, release_window: '09:00-11:00', payment_verified: true, payment_proof_ref: { name: 'payment-proof.jpg', type: 'image/jpeg', size: 10000 }, created_at: isoDaysAgo(4, 9) },
-    { id: 5, tracking_code: 'CMDI-2026-000105', student_user_id: 11, document_id: 13, quantity: 1, computed_total_fee: 500, claiming_mode: 'SELF', workflow_stage: 'READY_FOR_PICKUP', queued_for_next_day: false, urgent_flag: false, release_window: '14:00-16:00', payment_verified: true, payment_proof_ref: { name: 'payment-proof.png', type: 'image/png', size: 10000 }, created_at: isoDaysAgo(6, 11) },
-    { id: 6, tracking_code: 'CMDI-2026-000106', student_user_id: 12, document_id: 14, quantity: 1, computed_total_fee: 95, claiming_mode: 'SELF', workflow_stage: 'PAYMENT_VERIFICATION', queued_for_next_day: false, urgent_flag: false, release_window: null, payment_verified: true, payment_proof_ref: { name: 'good-moral-proof.jpg', type: 'image/jpeg', size: 9000 }, created_at: isoDaysAgo(1, 10) },
-  ];
   return {
     version: 1,
     settings: { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: false, non_working_days: [] },
-    users, catalog, clearances, requests,
-    audit_logs: [{ id: 1, actor_user_id: 8, actor_role: 'I.T.', action: 'DEMO_DATA_SEEDED', target_type: 'system', target_id: '1', details: { note: 'Local browser demo data' }, created_at: new Date().toISOString() }],
-    counters: { user: 14, clearance: nextClearanceId, request: 7, audit: 2 },
+    users, catalog, clearances: [], requests: [], audit_logs: [],
+    counters: { user: 9, clearance: 1, request: 1, audit: 1 },
   };
 }
 
