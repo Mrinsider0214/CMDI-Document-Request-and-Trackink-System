@@ -3,6 +3,7 @@ const SUPABASE_STORE_KEY = 'main_db';
 let remoteReady = null;
 let writeQueue = Promise.resolve();
 let remoteHydrated = false;
+let supabaseConfigErrorLogged = false;
 const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 const STAFF_ROLES = Object.freeze([
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
@@ -179,8 +180,24 @@ function seedMissingDefaultStaff(state) {
 }
 
 function supabaseConfigured() {
-  return typeof window.SUPABASE_URL === 'string' && typeof window.SUPABASE_PUBLISHABLE_KEY === 'string'
-    && window.SUPABASE_PUBLISHABLE_KEY.startsWith('sb_publishable_');
+  const valid = typeof window.SUPABASE_URL === 'string'
+    && /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(window.SUPABASE_URL)
+    && typeof window.SUPABASE_PUBLISHABLE_KEY === 'string'
+    && window.SUPABASE_PUBLISHABLE_KEY.startsWith('sb_publishable_')
+    && !window.SUPABASE_PUBLISHABLE_KEY.includes('PASTE_YOUR_COPY');
+  if (!valid && !supabaseConfigErrorLogged) {
+    supabaseConfigErrorLogged = true;
+    console.error('[CMDI] Supabase sync is disabled. Set SUPABASE_PUBLISHABLE_KEY in public/js/supabaseConfig.js to the project’s sb_publishable_ key.');
+  }
+  return valid;
+}
+
+async function supabaseError(response, action) {
+  let detail = '';
+  try { detail = (await response.text()).trim(); } catch { /* response body unavailable */ }
+  const message = `[CMDI] Supabase ${action} failed (${response.status} ${response.statusText})${detail ? `: ${detail}` : ''}`;
+  console.error(message);
+  return new Error(message);
 }
 
 function validSharedState(state) {
@@ -195,30 +212,33 @@ function persistSharedStore(state) {
     const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?on_conflict=store_key`, {
       method: 'POST',
       headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, store_data: JSON.parse(snapshot) }),
+      body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, payload: JSON.parse(snapshot) }),
     });
-    if (!response.ok) throw new Error(`Supabase store write failed (${response.status}).`);
-  }).catch((error) => console.warn('[CMDI] Supabase sync failed:', error.message));
+    if (!response.ok) throw await supabaseError(response, 'store upsert to cmdi_store.payload');
+  }).catch((error) => console.error('[CMDI] Supabase sync request error:', error));
 }
 
 async function writeRemoteNow(state) {
-  if (!supabaseConfigured()) return;
+  if (!supabaseConfigured()) {
+    throw new Error('[CMDI] Cannot save main_db to Supabase until a valid publishable key is configured.');
+  }
   const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?on_conflict=store_key`, {
     method: 'POST',
     headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-    body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, store_data: state }),
+    body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, payload: state }),
   });
-  if (!response.ok) throw new Error(`Supabase store seed failed (${response.status}).`);
+  if (!response.ok) throw await supabaseError(response, 'store seed/upsert to cmdi_store.payload');
 }
 
 async function fetchRemoteStore() {
-  if (!supabaseConfigured()) return null;
-  const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?store_key=eq.${SUPABASE_STORE_KEY}&select=store_key,store_data`, {
+  if (!supabaseConfigured()) return undefined;
+  const response = await fetch(`${window.SUPABASE_URL}/rest/v1/cmdi_store?store_key=eq.${SUPABASE_STORE_KEY}&select=store_key,payload`, {
     headers: { apikey: window.SUPABASE_PUBLISHABLE_KEY },
   });
-  if (!response.ok) throw new Error(`Supabase store read failed (${response.status}).`);
+  if (!response.ok) throw await supabaseError(response, 'store read from cmdi_store.payload');
   const rows = await response.json();
-  return Array.isArray(rows) ? rows[0]?.store_data || null : null;
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  return rows[0].payload;
 }
 
 export async function initializeSharedStore() {
@@ -232,12 +252,15 @@ export async function initializeSharedStore() {
         remoteHydrated = true;
         return remote;
       }
+      if (remote !== undefined) {
+        throw new Error('cmdi_store contains an existing main_db row with an invalid payload; refusing to replace it.');
+      }
       const seeded = readStore();
       await writeRemoteNow(seeded);
       remoteHydrated = true;
       return seeded;
     } catch (error) {
-      console.warn('[CMDI] Using cached CMDI state; Supabase is unavailable:', error.message);
+      console.error('[CMDI] Shared-state initialization failed; using cached CMDI state:', error);
       return readStore();
     }
   })();
@@ -377,7 +400,7 @@ function login(portal, body) {
   const password = getField(body, 'password');
   if (typeof password !== 'string' || !password) throw new LocalRuleError('Enter your password.', 400, 'PASSWORD_REQUIRED');
   const state = readStore();
-  const user = state.users.find((entry) => entry.email === email);
+  const user = state.users.find((entry) => String(entry.email || '').trim().toLowerCase() === email);
   if (user && user.portal_type !== portal) throw new LocalRuleError('This account cannot sign in to this portal.', 403, 'PORTAL_FORBIDDEN');
   if (!user || user.password !== password || !user.is_active) throw new LocalRuleError('Email or password is incorrect.', 401, 'INVALID_CREDENTIALS');
   if (portal === 'student' && user.role !== 'STUDENT_ALUMNI') throw new LocalRuleError('Student role is invalid.', 403, 'ROLE_FORBIDDEN');
@@ -924,5 +947,6 @@ export function resetLocalDemoStore() {
   writeStore(seedState());
 }
 
-// Create the shared local demo database as soon as either portal module loads.
+// Load cached state immediately, then hydrate/seed the shared Supabase state on startup.
 readStore();
+initializeSharedStore();
