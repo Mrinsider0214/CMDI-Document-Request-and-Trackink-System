@@ -120,8 +120,6 @@ function render(container, data, activeFilter = 'ALL') {
       const reprintAction = event.target.closest('[data-reprint-document]');
       if (reprintAction) { await reprintDocument(container, reprintAction); return; }
       if (event.target.closest('[data-camera-scan]')) { startCameraScan(container); return; }
-      const releaseButton = event.target.closest('[data-release-document], [data-print-release], [data-reprint-document]');
-      if (releaseButton) { if (releaseButton.hasAttribute('data-reprint-document')) await reprintDocument(container, releaseButton); else await releaseDocument(container, releaseButton, releaseButton.hasAttribute('data-print-release')); return; }
       const filterButton = event.target.closest('[data-registrar-filter]');
       if (filterButton) {
         container.dataset.activeFilter = filterButton.dataset.registrarFilter;
@@ -180,39 +178,6 @@ function activateRegistrarView(container, name) {
   container.querySelectorAll('[data-view-panel]').forEach((view) => { view.hidden = view.dataset.viewPanel !== name; });
   container.querySelectorAll('[data-registrar-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.registrarView === name));
   if (name === 'claims') container.querySelector('[data-claim-input]')?.focus();
-}
-
-function bindClaimPanel(container) {
-  const form = container.querySelector('[data-claim-form]');
-  if (!form || form.dataset.bound) return;
-  form.dataset.bound = 'true';
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const input = form.querySelector('[data-claim-input]');
-    const message = container.querySelector('[data-claim-message]');
-    const result = container.querySelector('[data-claim-result]');
-    message.textContent = 'Checking claim…'; result.replaceChildren();
-    try {
-      const data = await apiRequest('/staff/claims/verify', { method: 'POST', body: { code: input.value } });
-      const request = data.request;
-      result.innerHTML = '<section class="callout"><h3>' + escapeHtml(request.full_name) + '</h3><p>' + escapeHtml(request.school_or_emp_id) + ' · ' + escapeHtml(request.program_level) + '</p><p><strong>' + escapeHtml(request.document_name) + '</strong></p><p>Tracking: ' + escapeHtml(request.tracking_code) + '</p><p>Claim: <strong>' + escapeHtml(request.claim_code || 'Not issued') + '</strong></p><p>Payment: ' + (request.payment_verified ? 'Verified' : 'Unverified') + ' · Clearance: ' + (request.clearance_complete ? 'Complete' : 'Incomplete') + '</p>' + (data.blockers.length ? '<p>' + data.blockers.map(escapeHtml).join('<br>') + '</p>' : '<button class="button button-primary" type="button" data-generate-release data-code="' + escapeHtml(request.claim_code) + '">Generate &amp; Release Document</button>') + '</section>';
-      message.textContent = data.eligible ? 'Claim verified. Eligible for release.' : 'Release blocked: ' + data.blockers.join(' ');
-    } catch (error) { message.textContent = error.message || 'Claim verification failed.'; }
-  });
-}
-
-async function generateAndRelease(container, button) {
-  button.disabled = true;
-  const message = container.querySelector('[data-claim-message]');
-  const win = window.open('', '_blank');
-  if (!win) { message.textContent = 'Allow pop-ups before releasing the document.'; button.disabled = false; return; }
-  try {
-    const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code } });
-    const safe = (value) => escapeHtml(value);
-    win.document.write('<!doctype html><html><head><meta charset="utf-8"><title>CMDI Official Document</title><style>body{font:16px Arial,sans-serif;color:#172033;max-width:850px;margin:2rem auto;padding:1rem}header{text-align:center;border-bottom:3px double #172033;padding-bottom:1rem}.mark{font-size:1.5rem;font-weight:bold}h1{text-align:center;margin-top:2rem}table{width:100%;border-collapse:collapse;margin:2rem 0}th,td{text-align:left;padding:.7rem;border:1px solid #9aa4b2}.sign{margin:5rem 0 0 auto;width:16rem;text-align:center;border-top:1px solid #172033;padding-top:.5rem}.print{padding:.7rem 1rem;margin-bottom:1rem}@media print{.print{display:none}body{margin:0}}</style></head><body><button class="print" onclick="window.print()">Print / Save as PDF</button><header><div class="mark">CARD-MRI DEVELOPMENT INSTITUTE, INC.</div><div>Registrar’s Office</div></header><h1>' + safe(request.document_name) + '</h1><p>This certifies the issuance of the requested document to:</p><table><tr><th>Student</th><td>' + safe(request.full_name) + '</td></tr><tr><th>Student ID</th><td>' + safe(request.school_or_emp_id) + '</td></tr><tr><th>Program</th><td>' + safe(request.program_level + ' · ' + (request.strand_or_course || '')) + '</td></tr><tr><th>Document</th><td>' + safe(request.document_name) + '</td></tr><tr><th>Tracking Code</th><td>' + safe(request.tracking_code) + '</td></tr><tr><th>Claim Number</th><td>' + safe(request.claim_code) + '</td></tr><tr><th>Issue Date</th><td>' + safe(new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }).format(new Date(issuedAt))) + '</td></tr></table><div class="sign"><strong>REGISTRAR</strong><br>Authorized Signatory<br>CARD-MRI Development Institute, Inc.</div></body></html>');
-    win.document.close(); message.textContent = 'Document released and logged. Use Print / Save as PDF in the preview.';
-    await load(container, container.dataset.activeFilter || 'ALL');
-  } catch (error) { win.close(); message.textContent = error.message || 'Release failed.'; button.disabled = false; }
 }
 
 async function startCameraScan(container) {
