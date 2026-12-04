@@ -72,7 +72,7 @@ function seedState() {
     version: 1,
     settings: { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: false, non_working_days: [] },
     users, catalog, students: [], clearances: [], requests: [], payments: [], notifications: [], audit_logs: [],
-    counters: { user: 8, clearance: 1, request: 1, audit: 1 },
+    counters: { user: 8, clearance: 1, request: 1, audit: 1, claim: 1 },
   };
 }
 
@@ -431,7 +431,7 @@ function studentDashboard(state, user) {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
     clearanceProgress: { cleared, total: 7 },
     kpis: {
-      activeRequests: requests.filter((request) => request.workflow_stage !== 'READY_FOR_PICKUP').length,
+      activeRequests: requests.filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage)).length,
       readyForPickup: requests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP').length,
       queuedRequests: requests.filter((request) => request.queued_for_next_day).length,
       clearedSignatories: cleared,
@@ -491,6 +491,7 @@ function createStudentRequest(state, user, body) {
   const number = state.counters.request++;
   const request = {
     id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`,
+    purpose: String(getField(body, 'purpose') || '').trim().slice(0, 300),
     student_user_id: user.id, document_id: document.id, quantity: fee.quantity,
     computed_total_fee: fee.total, claiming_mode: claimingMode,
     auth_letter_ref: representativeFiles.auth_letter, rep_id_ref: representativeFiles.representative_id,
@@ -538,6 +539,9 @@ function getStaffWorkspace(state, user) {
   const data = { role, queues };
   if (role === 'Registrar') {
     queues.processing = allRequests;
+    queues.readyForClaim = allRequests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
+    queues.recentlyReleased = allRequests.filter((request) => request.workflow_stage === 'RELEASED')
+      .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
     queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       return { ...record, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
@@ -621,7 +625,14 @@ function updateStaffRequest(state, actor, id, body) {
       }
       if (body.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_proof_ref) throw new LocalRuleError('A payment proof is required before payment verification.', 422, 'PAYMENT_PROOF_REQUIRED');
       if (body.workflow_stage === 'PROCESSING' && !request.payment_verified) throw new LocalRuleError('Payment must be verified before processing.', 422, 'PAYMENT_NOT_VERIFIED');
-      if (body.workflow_stage === 'READY_FOR_PICKUP' && (!request.payment_verified || !request.release_window)) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
+      if (body.workflow_stage === 'READY_FOR_PICKUP') {
+        if (!request.payment_verified || !request.release_window) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
+        const records = userClearances(state, request.student_user_id);
+        if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
+        request.claim_code ||= nextClaimCode(state);
+        request.claim_used = false;
+        request.claim_issued_at = new Date().toISOString();
+      }
       request.workflow_stage = body.workflow_stage;
       changes.push('workflow_stage');
     }
@@ -634,6 +645,70 @@ function updateStaffRequest(state, actor, id, body) {
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+}
+
+function nextClaimCode(state) {
+  state.counters.claim = Number(state.counters.claim) || 1;
+  let code;
+  do {
+    code = `CLM-${new Date().getFullYear()}-${String(state.counters.claim++).padStart(4, '0')}`;
+  } while (state.requests.some((request) => request.claim_code === code));
+  return code;
+}
+
+function resolveClaimRequest(state, rawCode) {
+  let value = String(rawCode || '').trim();
+  try {
+    const payload = JSON.parse(value);
+    value = payload.claim_code || payload.tracking_code || '';
+  } catch { /* Human-entered code or scanner text. */ }
+  const normalized = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const request = state.requests.find((item) => item.claim_code?.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalized
+    || item.tracking_code?.toUpperCase().replace(/[^A-Z0-9]/g, '') === normalized);
+  if (!request) throw new LocalRuleError('No document request matches that claim or tracking code.', 404, 'CLAIM_NOT_FOUND');
+  return request;
+}
+
+function claimSummary(state, request) {
+  const student = state.users.find((entry) => entry.id === request.student_user_id);
+  const document = state.catalog.find((entry) => entry.id === request.document_id);
+  return { id: request.id, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id,
+    program_level: student?.program_level, strand_or_course: student?.strand_or_course,
+    document_name: document?.name, tracking_code: request.tracking_code, claim_code: request.claim_code,
+    workflow_stage: request.workflow_stage, payment_verified: request.payment_verified,
+    payment_status: request.payment_status, release_window: request.release_window,
+    purpose: request.purpose || '', claim_mode: request.claim_mode || null,
+    released_by: request.released_by || null, released_by_name: state.users.find((entry) => entry.id === request.released_by)?.full_name || null,
+    claim_used: Boolean(request.claim_used), released_at: request.released_at || null,
+    clearance_complete: (() => { const records = userClearances(state, request.student_user_id); return records.length === 7 && records.every((record) => record.status === 'CLEARED'); })() };
+}
+
+function verifyClaim(state, actor, rawCode) {
+  if (actor.role !== 'Registrar' || actor.email?.toLowerCase() !== 'registrar@cmdi.edu.ph') throw new LocalRuleError('Only the CMDI Registrar can verify claim passes.', 403, 'ROLE_FORBIDDEN');
+  const request = resolveClaimRequest(state, rawCode);
+  const summary = claimSummary(state, request);
+  const blockers = [];
+  if (!summary.payment_verified || summary.payment_status === 'REJECTED') blockers.push('Payment has not been verified.');
+  if (!summary.clearance_complete) blockers.push('Student clearances are incomplete.');
+  if (request.workflow_stage !== 'READY_FOR_PICKUP') blockers.push('Request is not ready for claim.');
+  if (request.claim_used || request.released_at) blockers.push('This claim code has already been used or released.');
+  return { request: summary, eligible: blockers.length === 0, blockers };
+}
+
+function releaseClaim(state, actor, rawCode, claimMode = 'personal') {
+  const result = verifyClaim(state, actor, rawCode);
+  if (!result.eligible) throw new LocalRuleError(result.blockers.join(' '), 422, 'CLAIM_RELEASE_BLOCKED', result.blockers);
+  const request = state.requests.find((item) => item.id === result.request.id);
+  const issuedAt = new Date().toISOString();
+  request.workflow_stage = 'RELEASED';
+  request.released_at = issuedAt;
+  request.claim_used = true;
+  request.claim_mode = claimMode === 'representative' ? 'representative' : 'personal';
+  request.released_by = actor.id;
+  request.updated_at = issuedAt;
+  addAudit(state, actor, 'DOCUMENT_RELEASED', 'document_request', request.id, { claimCode: request.claim_code, trackingCode: request.tracking_code, claimMode: request.claim_mode, releasedAt: issuedAt });
+  writeStore(state);
+  return { request: claimSummary(state, request), issuedAt };
 }
 
 function gfMultiply(left, right) {
@@ -756,8 +831,8 @@ function buildPickupPass(state, user, id) {
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   if (request.workflow_stage !== 'READY_FOR_PICKUP') throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
   const document = state.catalog.find((entry) => entry.id === request.document_id);
-  const verificationData = `${request.tracking_code}|${user.id}|${Date.now()}`;
-  return { trackingCode: request.tracking_code, studentName: user.full_name, documentName: document?.name, releaseWindow: request.release_window, verificationData, qrDataUrl: qrDataUrl(request.tracking_code) };
+  const payload = JSON.stringify({ claim_code: request.claim_code, tracking_code: request.tracking_code, student_id: String(user.school_or_emp_id || user.id) });
+  return { trackingCode: request.tracking_code, claimCode: request.claim_code, studentName: user.full_name, studentId: String(user.school_or_emp_id || user.id), documentName: document?.name, releaseWindow: request.release_window, verificationData: payload, qrPayload: payload };
 }
 
 function clearanceCopy(state, user) {
@@ -805,6 +880,14 @@ function dispatch(portal, path, method, body, token) {
   if (portal === 'admin') {
     const { state, user } = currentUser('staff', token);
     if (normalizedPath === '/staff/workspace' && method === 'GET') return getStaffWorkspace(state, user);
+    if (normalizedPath === '/staff/claims/verify' && method === 'POST') return verifyClaim(state, user, body?.code);
+    if (normalizedPath === '/staff/claims/release' && method === 'POST') return releaseClaim(state, user, body?.code, body?.claim_mode);
+    if (normalizedPath === '/staff/claims/reprint' && method === 'POST') {
+      if (user.role !== 'Registrar' || user.email?.toLowerCase() !== 'registrar@cmdi.edu.ph') throw new LocalRuleError('Only the CMDI Registrar can reprint released documents.', 403, 'ROLE_FORBIDDEN');
+      const request = resolveClaimRequest(state, body?.code);
+      if (request.workflow_stage !== 'RELEASED' || !request.released_at) throw new LocalRuleError('Only released transactions can be reprinted.', 409, 'NOT_RELEASED');
+      return { request: claimSummary(state, request), issuedAt: request.released_at, reprint: true };
+    }
     const clearanceMatch = /^\/staff\/clearance\/(\d+)$/.exec(normalizedPath);
     if (clearanceMatch && method === 'PATCH') {
       const clearance = clearanceAction(state, user, clearanceMatch[1], body?.status, body?.remarks);

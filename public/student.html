@@ -8,6 +8,7 @@
   <title>Student &amp; Alumni Portal | CMDI</title>
   <link rel="stylesheet" href="./css/student.css">
   <script src="./js/supabaseConfig.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script type="module" src="./js/student/main.js"></script>
 </head>
 <body>
@@ -105,7 +106,7 @@
             <div id="wizard-state" class="loading-state">Loading the document catalog…</div>
             <form id="request-form" class="hidden" novalidate>
               <div class="wizard-layout"><div>
-                <section class="wizard-step is-active" data-wizard-step="0" aria-labelledby="step-one-title"><h3 id="step-one-title" class="card-title">Step 1 · Choose a document</h3><p class="card-description">Only documents available for your program are shown.</p><div class="field"><label for="document-id">Document</label><select id="document-id" name="document_id" required><option value="">Select a document</option></select></div><div class="field"><label for="quantity">Quantity</label><input id="quantity" name="quantity" type="number" min="1" max="20" step="1" value="1" required><p class="field-hint">Enter 1–20. Flat-fee documents are counted once.</p></div><div id="fee-estimate" class="estimate-box" aria-live="polite"><span>Select a document to see the estimated fee.</span></div></section>
+                <section class="wizard-step is-active" data-wizard-step="0" aria-labelledby="step-one-title"><h3 id="step-one-title" class="card-title">Step 1 · Choose a document</h3><p class="card-description">Only documents available for your program are shown.</p><div class="field"><label for="document-id">Document</label><select id="document-id" name="document_id" required><option value="">Select a document</option></select></div><div class="field"><label for="quantity">Quantity</label><input id="quantity" name="quantity" type="number" min="1" max="20" step="1" value="1" required><p class="field-hint">Enter 1–20. Flat-fee documents are counted once.</p></div><div class="field"><label for="request-purpose">Purpose (optional)</label><input id="request-purpose" name="purpose" maxlength="300" placeholder="Employment, scholarship, transfer, etc."></div><div id="fee-estimate" class="estimate-box" aria-live="polite"><span>Select a document to see the estimated fee.</span></div></section>
 
                 <section class="wizard-step" data-wizard-step="1" aria-labelledby="step-two-title"><h3 id="step-two-title" class="card-title">Step 2 · Clearance check</h3><p id="prerequisite-message" class="card-description">Choose a document to check whether clearance is required.</p><ul id="prerequisite-blockers" class="status-list"></ul><div class="policy-callout"><strong>Incomplete requirements are held.</strong> Requests that require clearance can proceed only when all seven signatories are cleared.</div></section>
 

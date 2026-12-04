@@ -155,6 +155,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .payment-slip { display: none; margin-top: var(--space-4); padding: var(--space-4); border: 1px dashed var(--color-navy-700); border-radius: var(--radius-sm); background: var(--color-white); }
 .payment-slip.is-visible { display: block; }
 .pickup-grid { display: grid; gap: var(--space-4); }
+.claim-number { color: var(--color-navy-950); font-size: 1.05rem; font-weight: 900; }
 .pickup-card { display: grid; gap: var(--space-4); }
 .pickup-qr { display: grid; width: min(100%, 17rem); aspect-ratio: 1; place-items: center; margin-inline: auto; padding: var(--space-3); border: 1px solid var(--color-slate-200); border-radius: var(--radius-sm); background: var(--color-white); }
 .pickup-qr img { display: block; width: 100%; height: 100%; object-fit: contain; }

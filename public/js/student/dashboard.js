@@ -9,7 +9,8 @@ const STAGES = [
   ['CLEARANCE_CHECK', 'Clearance check'],
   ['PAYMENT_VERIFICATION', 'Payment verification'],
   ['PROCESSING', 'Processing'],
-  ['READY_FOR_PICKUP', 'Ready for pickup'],
+  ['READY_FOR_PICKUP', 'Ready for claim'],
+  ['RELEASED', 'Released'],
 ];
 
 function formatDate(value) {
@@ -28,6 +29,7 @@ function money(value) {
 function statusClass(request) {
   if (request.queued_for_next_day) return 'status-queued';
   if (request.workflow_stage === 'READY_FOR_PICKUP') return 'status-ready';
+  if (request.workflow_stage === 'RELEASED') return 'status-ready';
   return 'status-pending';
 }
 
@@ -134,7 +136,7 @@ export function renderDashboard(data) {
     list.innerHTML = '<div class="empty-state"><strong>No requests yet.</strong><br>Start a document request to see its progress here.</div>';
   } else {
     list.innerHTML = requests.map((request) => {
-      const status = request.queued_for_next_day ? 'Queued for next working day' : String(request.workflow_stage || '').replaceAll('_', ' ');
+      const status = request.queued_for_next_day ? 'Queued for next working day' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'Ready for claim' : String(request.workflow_stage || '').replaceAll('_', ' ');
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
         '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +

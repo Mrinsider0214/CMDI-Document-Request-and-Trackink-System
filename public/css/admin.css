@@ -121,6 +121,52 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .audit-details { max-width: 30rem; overflow-wrap: anywhere; color: var(--color-slate-600); font: .68rem/1.35 var(--font-mono); }
 .page-foot { padding: .7rem; color: var(--color-slate-500); font-size: .72rem; text-align: center; }
 
+/* Registrar-only two view shell */
+.registrar-layout { display: grid; grid-template-columns: 16.5rem minmax(0, 1fr); align-items: start; gap: .9rem; }
+.registrar-sidebar { position: sticky; top: 4.5rem; display: grid; gap: .6rem; padding: .65rem; border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); background: #f7f9fb; }
+.registrar-sidebar nav { display: grid; gap: .35rem; }
+.registrar-sidebar-toggle, .registrar-nav-item { display: flex; min-height: 2.8rem; align-items: center; gap: .65rem; padding: .55rem .65rem; border: 1px solid transparent; border-radius: .45rem; background: transparent; color: var(--color-navy-900); text-align: left; font-weight: 750; }
+.registrar-sidebar-toggle { border-color: var(--color-slate-200); background: white; }
+.registrar-nav-item:hover, .registrar-nav-item.is-active { border-color: #c7d4e0; background: #eaf1f6; }
+.registrar-nav-icon { display: inline-grid; width: 1.5rem; flex: 0 0 1.5rem; place-items: center; font-size: 1.05rem; }
+.registrar-count { display: inline-grid; min-width: 1.45rem; height: 1.45rem; margin-left: auto; place-items: center; padding: 0 .25rem; border-radius: 99px; background: var(--color-navy-900); color: white; font-size: .7rem; }
+.registrar-view-host, .registrar-view { min-width: 0; display: grid; gap: .8rem; }
+.registrar-view[hidden] { display: none; }
+.registrar-layout.is-collapsed { grid-template-columns: 3.6rem minmax(0, 1fr); }
+.registrar-layout.is-collapsed .registrar-sidebar { padding: .4rem; }
+.registrar-layout.is-collapsed .sidebar-label { display: none; }
+.registrar-layout.is-collapsed .registrar-nav-item { justify-content: center; padding-inline: .25rem; }
+.registrar-layout.is-collapsed .registrar-count { position: absolute; min-width: 1.1rem; height: 1.1rem; margin: -1.7rem 0 0 1.9rem; font-size: .58rem; }
+.claim-verify-bar { display: grid; grid-template-columns: minmax(14rem, 1fr) auto auto; gap: .55rem; margin-top: .5rem; }
+.claim-search-input { min-height: 3rem; width: 100%; padding: .65rem .8rem; border: 2px solid #9fb3c6; border-radius: .5rem; font-size: 1rem; }
+.registrar-quick-list { overflow: hidden; }
+.claimant-summary { margin: .75rem 0; padding: .85rem; border: 1px solid var(--color-slate-200); border-radius: .5rem; background: #f9fbfc; }
+.claimant-summary h3 { margin: 0 0 .65rem; color: var(--color-navy-950); }
+.claimant-summary dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 0; }
+.claimant-summary dl div { min-width: 0; }
+.claimant-summary dt { color: var(--color-slate-600); font-size: .68rem; font-weight: 750; }
+.claimant-summary dd { margin: .12rem 0 0; overflow-wrap: anywhere; font-weight: 700; }
+.claimant-mode { display: flex; flex-wrap: wrap; gap: .8rem; margin: .8rem 0; padding: .65rem; border: 1px solid var(--color-slate-200); border-radius: .45rem; }
+.claimant-mode legend { padding: 0 .25rem; color: var(--color-navy-900); font-weight: 800; }
+.claimant-mode label { display: flex; align-items: center; gap: .35rem; }
+.official-document { display: flex; min-height: 29.7cm; flex-direction: column; margin: 1rem auto; padding: 2.1cm; border: 1px solid #d6dce2; background: white; color: #172033; box-shadow: 0 4px 18px rgb(11 32 56 / 10%); }
+.official-header { display: grid; justify-items: center; gap: .24rem; padding-bottom: 1rem; border-bottom: 3px double #172033; text-align: center; }
+.official-header strong { font-size: 1.05rem; }
+.official-header span { font-size: .84rem; }
+.official-document > h2 { margin: 2.2rem 0; text-align: center; text-transform: uppercase; }
+.official-body { min-height: 9cm; font: 1rem/1.8 Georgia, serif; }
+.official-body p { margin: 0 0 1.2rem; }
+.registrar-signatory { display: grid; justify-items: center; width: 17rem; gap: .2rem; margin: 2rem 1rem 1rem auto; padding-top: .45rem; border-top: 1px solid #172033; text-align: center; }
+.registrar-signatory span { font-size: .85rem; }
+.document-verification { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem 1rem; margin-top: auto; padding-top: .7rem; border-top: 1px solid #c8cdd2; color: #4a5560; font-size: .68rem; }
+.registrar-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
+@media print {
+  body.print-cmdi-document * { visibility: hidden !important; }
+  body.print-cmdi-document [data-official-document], body.print-cmdi-document [data-official-document] * { visibility: visible !important; }
+  body.print-cmdi-document [data-official-document] { position: fixed; inset: 0; width: 100%; min-height: 100%; margin: 0; padding: 1.4cm; border: 0; box-shadow: none; }
+  @page { size: A4 portrait; margin: 0; }
+}
+
 @media (min-width: 52rem) {
   .auth-shell { padding: 2rem; }
   .admin-main { width: min(100% - 2rem, 100rem); padding-top: 1.4rem; }
@@ -135,6 +181,15 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .workspace-header { align-items: flex-start; flex-direction: column; }
   .data-table th, .data-table td { padding: .48rem .5rem; }
   .form-row { grid-template-columns: 1fr; }
+  .registrar-layout, .registrar-layout.is-collapsed { grid-template-columns: 1fr; }
+  .registrar-sidebar { position: static; }
+  .registrar-sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .registrar-layout.is-collapsed .sidebar-label { display: inline; }
+  .registrar-layout.is-collapsed .registrar-nav-item { justify-content: flex-start; padding-inline: .65rem; }
+  .registrar-layout.is-collapsed .registrar-count { position: static; margin-left: auto; }
+  .claim-verify-bar { grid-template-columns: 1fr; }
+  .claimant-summary dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .official-document { min-height: 0; padding: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
