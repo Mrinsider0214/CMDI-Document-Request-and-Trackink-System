@@ -21,13 +21,14 @@ function render(container, data) {
     '<div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Approve / Clear</button></div>' +
     '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Deficiency remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(clearances) + '</tbody></table></div></section>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Payment Slip &amp; Receipt verification</h2><p class="panel-description">Review the proof and match the received amount to the server-calculated total.</p></div><span class="role-pill">' + payments.length + ' waiting</span></header>' +
-    (payments.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking code</th><th scope="col">Student</th><th scope="col">Document</th><th scope="col">Fee + stamp</th><th scope="col">Proof</th><th scope="col">Received amount</th><th scope="col">Actions</th></tr></thead><tbody>' +
+    (payments.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking code</th><th scope="col">Student</th><th scope="col">Document / quantity</th><th scope="col">Server total</th><th scope="col">Submitted payment</th><th scope="col">Proof</th><th scope="col">Verify amount</th><th scope="col">Actions</th></tr></thead><tbody>' +
       payments.map((request) => '<tr data-payment-row="' + escapeHtml(request.id) + '" data-expected-cents="' + cents(request.computed_total_fee) + '">' +
         '<td class="nowrap">' + escapeHtml(request.tracking_code) + '</td><td>' + escapeHtml(request.full_name) + '<br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td>' +
-        '<td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + money(request.computed_total_fee) + '</strong><br><span class="account-label">Stamp ' + money(request.doc_stamp_fee) + '</span></td>' +
-        '<td>' + (request.has_payment_proof ? '<button class="button button-secondary button-small" type="button" data-payment-action="proof" data-request-id="' + escapeHtml(request.id) + '">View proof</button>' : '<span class="status-badge status-hold">Missing proof</span>') + '</td>' +
-        '<td><label class="sr-only" for="amount-' + escapeHtml(request.id) + '">Received amount for ' + escapeHtml(request.tracking_code) + '</label><input id="amount-' + escapeHtml(request.id) + '" class="compact-input payment-amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" aria-label="Received amount for ' + escapeHtml(request.tracking_code) + '"></td>' +
-        '<td class="cell-actions"><button class="button button-success button-small" type="button" data-payment-action="verify" data-request-id="' + escapeHtml(request.id) + '"' + (request.has_payment_proof ? '' : ' disabled') + '>Verify</button><button class="button button-danger button-small" type="button" data-payment-action="reject" data-request-id="' + escapeHtml(request.id) + '">Reject</button></td></tr>').join('') +
+        '<td>' + escapeHtml(request.document_name) + '<br><span class="account-label">Quantity: ' + escapeHtml(request.quantity) + '</span></td><td class="nowrap"><strong>' + money(request.computed_total_fee) + '</strong><br><span class="account-label">Stamp ' + money(request.doc_stamp_fee) + '</span></td>' +
+        '<td class="nowrap">' + money(request.amount_paid) + '<br><span class="account-label">' + escapeHtml(request.payment_method || '—') + ' · Ref: ' + escapeHtml(request.payment_reference || '—') + '<br>' + escapeHtml(formatDate(request.payment_submitted_at)) + '</span></td>' +
+        '<td>' + (request.has_payment_proof ? '<button class="button button-secondary button-small" type="button" data-payment-action="proof" data-request-id="' + escapeHtml(request.id) + '">View Receipt / Proof</button>' : '<span class="status-badge status-hold">Missing proof</span>') + '</td>' +
+        '<td><label class="sr-only" for="amount-' + escapeHtml(request.id) + '">Received amount for ' + escapeHtml(request.tracking_code) + '</label><input id="amount-' + escapeHtml(request.id) + '" class="compact-input payment-amount" type="number" min="0" step="0.01" inputmode="decimal" value="' + escapeHtml(request.amount_paid ?? '') + '" aria-label="Received amount for ' + escapeHtml(request.tracking_code) + '"></td>' +
+        '<td class="cell-actions"><button class="button button-success button-small" type="button" data-payment-action="verify" data-request-id="' + escapeHtml(request.id) + '"' + (request.has_payment_proof ? '' : ' disabled') + '>Verify / Approve Payment</button><button class="button button-danger button-small" type="button" data-payment-action="reject" data-request-id="' + escapeHtml(request.id) + '">Reject / Request Re-upload</button></td></tr>').join('') +
       '</tbody></table></div>' : '<div class="state state-empty">No payment slips are waiting for verification.</div>') +
     '</section>' +
     '<section class="panel verified-payments-panel"><header class="panel-header"><div><h2 class="panel-title">Verified Payments</h2><p class="panel-description">Completed payment checks, shown for reference.</p></div><span class="role-pill">' + verifiedPayments.length + ' verified</span></header>' +
@@ -61,12 +62,17 @@ function render(container, data) {
           return;
         }
       }
+      let remarks = '';
+      if (action === 'reject') {
+        remarks = window.prompt('Explain what needs correction so the student can re-upload the payment proof:') || '';
+        if (!remarks.trim()) { setNotice(container, 'Remarks are required to request a re-upload.', 'error'); return; }
+      }
       button.disabled = true;
       try {
         const verifiedAt = new Date();
         const body = action === 'verify'
           ? { payment_verified: true, amount_received: received }
-          : { payment_verified: false };
+          : { payment_verified: false, remarks };
         await apiRequest('/staff/requests/' + encodeURIComponent(button.dataset.requestId), { method: 'PATCH', body });
         await load(container);
         setNotice(container, action === 'verify'

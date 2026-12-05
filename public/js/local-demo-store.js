@@ -480,6 +480,11 @@ function createStudentRequest(state, user, body) {
   const claimingMode = getField(body, 'claiming_mode');
   if (!['SELF', 'REPRESENTATIVE'].includes(claimingMode)) throw new LocalRuleError('Choose a valid claiming method.', 400, 'INVALID_CLAIMING_MODE');
   const paymentProof = readUpload(body, 'payment_proof', true);
+  const paymentMethod = String(getField(body, 'payment_method') || '').trim().toUpperCase();
+  const paymentReference = String(getField(body, 'payment_reference') || '').trim();
+  const amountPaid = Number(getField(body, 'amount_paid'));
+  if (!['CASHIER', 'BANK_TRANSFER', 'GCASH', 'OTHER'].includes(paymentMethod)) throw new LocalRuleError('Choose a valid payment method.', 400, 'INVALID_PAYMENT_METHOD');
+  if (!paymentReference || paymentReference.length > 120) throw new LocalRuleError('Enter a valid payment reference number.', 400, 'INVALID_PAYMENT_REFERENCE');
   const representativeFiles = {
     auth_letter: readUpload(body, 'auth_letter', claimingMode === 'REPRESENTATIVE'),
     representative_id: readUpload(body, 'representative_id', claimingMode === 'REPRESENTATIVE'),
@@ -487,6 +492,7 @@ function createStudentRequest(state, user, body) {
   };
   if (claimingMode === 'SELF' && Object.values(representativeFiles).some(Boolean)) throw new LocalRuleError('Representative documents should only be supplied for a representative claim.', 400, 'UNEXPECTED_REPRESENTATIVE_DOCUMENTS');
   const fee = calculateFee(document, getField(body, 'quantity'));
+  if (!Number.isFinite(amountPaid) || amountPaid < 0 || Math.round(amountPaid * 100) !== Math.round(fee.total * 100)) throw new LocalRuleError('Amount paid must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
   const cutoff = evaluateCutoff(state.settings);
   const number = state.counters.request++;
   const request = {
@@ -496,7 +502,9 @@ function createStudentRequest(state, user, body) {
     computed_total_fee: fee.total, claiming_mode: claimingMode,
     auth_letter_ref: representativeFiles.auth_letter, rep_id_ref: representativeFiles.representative_id,
     student_id_ref: representativeFiles.student_id, payment_proof_ref: paymentProof,
-    payment_verified: false, workflow_stage: document.requires_clearance ? 'CLEARANCE_CHECK' : 'SUBMITTED',
+    payment_method: paymentMethod, payment_reference: paymentReference,
+    amount_paid: Number(amountPaid.toFixed(2)), payment_submitted_at: new Date().toISOString(),
+    payment_status: 'PENDING_VERIFICATION', payment_verified: false, workflow_stage: 'PAYMENT_VERIFICATION',
     queued_for_next_day: cutoff.status === 'QUEUED_NEXT_DAY', urgent_flag: false,
     release_window: null, created_at: new Date().toISOString(),
   };
@@ -524,7 +532,7 @@ function getStaffWorkspace(state, user) {
       .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }))
       .sort((a, b) => new Date(b.verified_at || 0) - new Date(a.verified_at || 0));
     queues.paymentVerification = allRequests
-      .filter((request) => request.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_verified && request.payment_status !== 'VERIFIED')
+      .filter((request) => Boolean(request.payment_proof_ref) && !request.payment_verified && !['VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase()))
       .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }));
     queues.verifiedPayments = verifiedPayments;
   }
@@ -598,7 +606,9 @@ function updateStaffRequest(state, actor, id, body) {
     } else if (body.payment_verified === false) {
       request.payment_verified = false;
       request.payment_status = 'REJECTED';
-      changes.push('payment_rejected', 'payment_status');
+      request.payment_rejection_remarks = String(body.remarks || '').trim().slice(0, 1000);
+      request.payment_rejected_at = new Date().toISOString();
+      changes.push('payment_rejected', 'payment_status', 'payment_rejection_remarks', 'payment_rejected_at');
     } else throw new LocalRuleError('Select verify or reject.', 400, 'INVALID_PAYMENT_ACTION');
   } else if (actor.role === 'Guidance Counselor') {
     if (doc?.processor_role !== 'GUIDANCE' || body.workflow_stage !== 'PROCESSING' || request.workflow_stage !== 'PAYMENT_VERIFICATION' || !request.payment_verified) {
