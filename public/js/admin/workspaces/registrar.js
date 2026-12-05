@@ -42,8 +42,10 @@ function renderQueueRows(requests) {
     const next = NEXT_STAGE[request.workflow_stage];
     const releaseValue = request.release_window || '';
     const urgent = Boolean(Number(request.urgent_flag));
-    return '<tr data-registrar-row="' + escapeHtml(request.id) + '">' +
-      '<td class="nowrap"><strong>' + escapeHtml(request.tracking_code) + '</strong><br>' + statusBadge(request.workflow_stage) + '</td>' +
+    const requestKey = request.id ?? request.request_id ?? request.requestId ?? request.tracking_number ?? request.trackingNumber ?? request.tracking_code;
+    const trackingCode = request.tracking_code ?? request.tracking_number ?? request.trackingNumber ?? '';
+    return '<tr data-registrar-row="' + escapeHtml(requestKey) + '" data-request-id="' + escapeHtml(request.id ?? request.request_id ?? request.requestId ?? '') + '" data-request-tracking="' + escapeHtml(trackingCode) + '">' +
+      '<td class="nowrap"><strong>' + escapeHtml(trackingCode) + '</strong><br>' + statusBadge(request.workflow_stage) + '</td>' +
       '<td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + ' · ' + escapeHtml(request.program_level) + '</span></td>' +
       '<td class="wide-cell">' + escapeHtml(request.document_name) + '<br><span class="account-label">' + escapeHtml(request.processing_days_label) + '</span></td>' +
       '<td class="nowrap">' + escapeHtml(formatDate(request.created_at)) + '</td>' +
@@ -79,7 +81,7 @@ function render(container, data, activeFilter = 'ALL') {
       FILTERS.map(([key, label]) => '<button type="button" class="button ' + (activeFilter === key ? 'button-primary' : 'button-secondary') + ' button-small" aria-pressed="' + (activeFilter === key) + '" data-registrar-filter="' + key + '">' + label + '</button>').join('') +
     '</div>' +
     '<div class="panel-header"><div><h2 class="panel-title">Document Processing</h2><p class="panel-description">Prepare documents, manage SLA and release windows, then issue the Claim Number and QR when ready for claim.</p></div><span class="role-pill">' + visibleRequests.length + ' records</span></div>' +
-    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document / SLA</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>' +
+    '<div class="table-wrap registrar-processing-wrap"><table class="data-table registrar-processing-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document / SLA</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>' +
     '<div class="panel-body"><div class="queue-summary"><strong>Peak-season TOR:</strong> ' + (peakSeason ? '16–60 working days' : 'off · 15 working days') +
     '<strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
 
@@ -133,7 +135,7 @@ function render(container, data, activeFilter = 'ALL') {
       }
       const row = event.target.closest('[data-registrar-row]');
       if (!row) return;
-      const requestId = row.dataset.registrarRow;
+      const requestId = row.dataset.requestId || row.dataset.registrarRow;
       const action = event.target.closest('[data-action="mark-ready-for-claim"], [data-advance-stage], [data-save-controls]');
       if (!action) return;
       const isMarkReady = action.hasAttribute('data-mark-ready-for-claim');
@@ -144,7 +146,7 @@ function render(container, data, activeFilter = 'ALL') {
       if (isMarkReady) body.workflow_stage = 'READY_FOR_CLAIM';
       action.disabled = true;
       try {
-        const trackingCode = row.querySelector('td strong')?.textContent?.trim();
+        const trackingCode = row.dataset.requestTracking || row.querySelector('td strong')?.textContent?.trim();
         const lookupKey = requestId || trackingCode;
         if (!lookupKey) throw new Error('Could not identify this request by ID or tracking number.');
         await apiRequest('/staff/requests/' + encodeURIComponent(lookupKey), { method: 'PATCH', body });

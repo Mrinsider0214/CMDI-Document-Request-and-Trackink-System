@@ -617,7 +617,7 @@ function updateStaffRequest(state, actor, id, body) {
   const lookup = String(id ?? '').trim();
   const request = state.requests.find((item) => String(item.id) === lookup
     || String(item.request_id ?? item.requestId ?? '') === lookup
-    || String(item.tracking_code ?? item.trackingNumber ?? '').toUpperCase() === lookup.toUpperCase());
+    || String(item.tracking_code ?? item.tracking_number ?? item.trackingNumber ?? '').toUpperCase() === lookup.toUpperCase());
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   const doc = state.catalog.find((item) => item.id === request.document_id);
   const changes = [];
@@ -680,7 +680,9 @@ function updateStaffRequest(state, actor, id, body) {
         request.claim_used = false;
         request.claim_issued_at ||= new Date().toISOString();
         request.ready_for_claim_at ||= request.claim_issued_at;
-        request.qr_payload ||= JSON.stringify({ claim_number: request.claim_number, tracking_code: request.tracking_code });
+        // The local QR encoder is intentionally compact (one QR byte-mode block).
+        // Encode the unique claim number directly; the counter resolves it to the request.
+        if (!request.qr_payload || new TextEncoder().encode(request.qr_payload).length > 17) request.qr_payload = request.claim_number;
         request.qr_code ||= qrDataUrl(request.qr_payload);
       }
       request.workflow_stage = markingReady ? 'READY_FOR_CLAIM' : body.workflow_stage;
