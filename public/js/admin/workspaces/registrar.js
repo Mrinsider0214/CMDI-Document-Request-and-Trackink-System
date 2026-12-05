@@ -16,6 +16,15 @@ const FILTERS = [
 ];
 
 let markReadyDelegateBound = false;
+const verifiedClaims = new WeakMap();
+
+function setVerifiedClaim(container, request) {
+  if (container && request) verifiedClaims.set(container, request);
+}
+
+function getVerifiedClaim(container) {
+  return container ? verifiedClaims.get(container) || null : null;
+}
 
 function bindMarkReadyDelegate() {
   if (markReadyDelegateBound) return;
@@ -302,7 +311,7 @@ function bindClaimPanel(container) {
     try {
       const data = await apiRequest('/staff/claims/verify', { method: 'POST', body: { code: input.value } });
       const request = data.request;
-      container.dataset.verifiedClaim = JSON.stringify(request);
+      setVerifiedClaim(container, request);
       container.dataset.claimNumber = request.claim_code || request.claim_number || input.value.trim();
       if (request.workflow_stage === 'RELEASED') {
         result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Already released ' + escapeHtml(formatDate(request.released_at)) + ' by ' + escapeHtml(request.released_by_name || 'Registrar') + ' · Claimed ' + escapeHtml(request.claim_mode === 'representative' ? 'via Representative' : 'Personally') + '</div>' + documentPreview(request, request.released_at, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
@@ -337,7 +346,7 @@ function documentPreview(request, issueDate, claimMode) {
 }
 
 function printDocument(container) {
-  const request = JSON.parse(container?.dataset.verifiedClaim || 'null');
+  const request = getVerifiedClaim(container);
   if (!request || !container.querySelector('[data-official-document]')) {
     const message = container?.querySelector('[data-claim-message]');
     if (message) message.textContent = 'Verify a claim before printing its document.';
@@ -353,7 +362,7 @@ async function releaseDocument(container, button, printFirst = false, event) {
   const mode = container.querySelector('input[name="claim-mode"]:checked')?.value;
   const validation = container.querySelector('[data-release-validation]');
   if (!mode) { if (validation) validation.textContent = 'Choose whether the document was claimed personally or by an authorized representative.'; return; }
-  const claim = JSON.parse(container.dataset.verifiedClaim || 'null');
+  const claim = getVerifiedClaim(container);
   if (!claim || String(claim.claim_code || '') !== String(button.dataset.code || '')) {
     if (validation) validation.textContent = 'Verify this claim again before releasing the document.';
     return;
@@ -366,25 +375,33 @@ async function releaseDocument(container, button, printFirst = false, event) {
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code, claim_mode: mode } });
-    const result = container.querySelector('[data-claim-result]');
-    result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
-    container.querySelector('[data-claim-message]').textContent = 'Request marked RELEASED and recorded in the audit log.';
-    container.dataset.verifiedClaim = JSON.stringify(request);
+    setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || button.dataset.code;
+    container.dataset.registrarView = 'claims';
     if (printFirst) printDocument(container);
-    await load(container, container.dataset.activeFilter || 'ALL');
+    // Refresh the queue so the request moves from Ready for Claim to Recently Released.
+    const refreshed = await load(container, container.dataset.activeFilter || 'ALL');
+    if (!refreshed) {
+      const message = container.querySelector('[data-claim-message]');
+      if (message) message.textContent = 'Release was saved, but the counter could not refresh. Reload the workspace to update the lists.';
+      return;
+    }
     activateRegistrarView(container, 'claims');
     const refreshedResult = container.querySelector('[data-claim-result]');
     refreshedResult.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
-    container.querySelector('[data-claim-message]').textContent = 'Request marked RELEASED and recorded in the audit log.';
-  } catch (error) { container.querySelector('[data-claim-message]').textContent = error.message || 'Release failed.'; button.disabled = false; }
+    container.querySelector('[data-claim-message]').textContent = 'Release saved. The request is now in Recently Released.';
+  } catch (error) {
+    const message = container.querySelector('[data-claim-message]');
+    if (message) message.textContent = error.message || 'Release failed.';
+    button.disabled = false;
+  }
 }
 
 async function reprintDocument(container, button) {
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/reprint', { method: 'POST', body: { code: button.dataset.code || button.dataset.quickReprint } });
-    container.dataset.verifiedClaim = JSON.stringify(request);
+    setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || '';
     const result = container.querySelector('[data-claim-result]');
     result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Released ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(request.claim_mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
@@ -397,8 +414,10 @@ async function load(container, filter) {
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Registrar') throw new Error('This queue is not assigned to the signed-in role.');
     render(container, data, filter || 'ALL');
+    return true;
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Registrar queue could not be loaded.') + '</div></div>';
+    return false;
   }
 }
 
