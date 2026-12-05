@@ -166,18 +166,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .registrar-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
 .printable-view { margin: 1rem 0; padding: 1rem; border: 1px solid var(--color-slate-200); background: #f8fafc; }
 .printable-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
-.printable-details { margin: 0 auto 1rem; padding: .8rem; background: white; border: 1px solid var(--color-slate-200); }
-.printable-details h3 { margin: 0 0 .5rem; }
-.printable-details dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; margin: 0; }
-.printable-details dt { color: var(--color-slate-600); font-size: .68rem; font-weight: 750; }
-.printable-details dd { margin: .12rem 0 0; overflow-wrap: anywhere; font-weight: 700; }
 @media print {
   body.print-cmdi-document * { visibility: hidden !important; }
   body.print-cmdi-document [data-printable-view], body.print-cmdi-document [data-printable-view] * { visibility: visible !important; }
   body.print-cmdi-document [data-printable-view] { position: fixed; top: 0; left: 0; z-index: 2147483647; width: 100%; margin: 0; padding: 0; border: 0; background: white; }
   body.print-cmdi-document .printable-toolbar { display: none !important; }
-  body.print-cmdi-document .printable-details { margin: 0 1.4cm .5cm; border: 0; }
-  body.print-cmdi-document .printable-details dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body.print-cmdi-document [data-official-document] { width: 100%; min-height: 25cm; margin: 0; padding: 1.4cm; border: 0; box-shadow: none; }
   @page { size: A4 portrait; margin: 0; }
 }

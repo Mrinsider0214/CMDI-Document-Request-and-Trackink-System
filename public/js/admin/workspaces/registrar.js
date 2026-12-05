@@ -373,7 +373,7 @@ function printDocument(container) {
 
 function printableView(request, issuedAt, claimMode) {
   return '<section class="printable-view" data-printable-view><div class="printable-toolbar"><strong>Printable Document</strong><button class="button button-primary" type="button" data-print-document>Print / Save PDF</button></div>' +
-    '<section class="printable-details"><h3>Verified Claim Details</h3><dl><div><dt>Student Name</dt><dd>' + escapeHtml(request.full_name) + '</dd></div><div><dt>Student ID</dt><dd>' + escapeHtml(request.school_or_emp_id) + '</dd></div><div><dt>Program / Year Level</dt><dd>' + escapeHtml((request.program_level || 'Not provided') + ' / ' + (request.year_level || request.strand_or_course || 'Not provided')) + '</dd></div><div><dt>Document Requested</dt><dd>' + escapeHtml(request.document_name) + '</dd></div><div><dt>Purpose</dt><dd>' + escapeHtml(request.purpose || 'Official use') + '</dd></div><div><dt>Tracking Code</dt><dd>' + escapeHtml(request.tracking_code) + '</dd></div><div><dt>Claim Number</dt><dd>' + escapeHtml(request.claim_code || request.claim_number || '') + '</dd></div><div><dt>Claimant Mode</dt><dd>' + escapeHtml(claimMode === 'representative' ? 'Representative' : 'Personal') + '</dd></div><div><dt>Release Date / Time</dt><dd>' + escapeHtml(formatDate(issuedAt)) + '</dd></div></dl></section>' + documentPreview(request, issuedAt, claimMode) + '</section>';
+    documentPreview(request, issuedAt, claimMode) + '</section>';
 }
 
 async function releaseDocument(container, button, event) {
