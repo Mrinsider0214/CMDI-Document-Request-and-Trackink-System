@@ -82,7 +82,7 @@ function closeSuccessModal(event) {
 function showSuccessModal(request) {
   if (!request) return;
   const queued = Boolean(request.queued_for_next_day);
-  const status = request.workflow_stage === 'READY_FOR_PICKUP' ? 'READY FOR CLAIM'
+  const status = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase()) ? 'READY FOR CLAIM'
     : request.workflow_stage === 'RELEASED' ? 'RELEASED'
       : queued ? 'QUEUED FOR NEXT WORKING DAY' : 'FOR PROCESSING';
   const summary = document.getElementById('request-success-summary');
@@ -100,7 +100,7 @@ function showSuccessModal(request) {
     row.append(key, detail); summary.append(row);
   }
   const badge = document.createElement('span');
-  badge.className = 'status-badge ' + (queued ? 'status-queued' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'status-ready' : 'status-pending');
+  badge.className = 'status-badge ' + (queued ? 'status-queued' : ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase()) ? 'status-ready' : 'status-pending');
   badge.textContent = status;
   summary.append(badge);
   document.getElementById('request-success-modal').classList.remove('hidden');

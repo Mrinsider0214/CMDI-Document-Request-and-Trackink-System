@@ -5,6 +5,8 @@ export const title = 'Registrar';
 export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
 
 const NEXT_STAGE = { SUBMITTED: 'CLEARANCE_CHECK', CLEARANCE_CHECK: 'PAYMENT_VERIFICATION' };
+const READY_STAGES = new Set(['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM']);
+const isReady = (request) => READY_STAGES.has(String(request.workflow_stage || '').toUpperCase());
 const FILTERS = [
   ['ALL', 'All'],
   ['ONE_DAY', '1-Day Release Window · 9–11 AM / 2–4 PM'],
@@ -50,7 +52,7 @@ function renderQueueRows(requests) {
       '<td><select class="compact-select" data-release-window aria-label="Release window for ' + escapeHtml(request.tracking_code) + '"><option value="">Unassigned</option><option value="09:00-11:00"' + (releaseValue === '09:00-11:00' ? ' selected' : '') + '>9–11 AM</option><option value="14:00-16:00"' + (releaseValue === '14:00-16:00' ? ' selected' : '') + '>2–4 PM</option></select></td>' +
       '<td><label class="checkbox-field"><input data-urgent-flag type="checkbox"' + (urgent ? ' checked' : '') + '> Urgent</label></td>' +
       '<td class="cell-actions">' +
-        (request.payment_verified && request.clearance_complete && request.workflow_stage !== 'READY_FOR_PICKUP'
+        (request.payment_verified && request.clearance_complete && !isReady(request) && request.workflow_stage !== 'RELEASED'
           ? '<button class="button button-primary button-small" type="button" data-mark-ready-for-claim>Mark Ready for Claim</button>'
           : next ? '<button class="button button-primary button-small" type="button" data-advance-stage="' + escapeHtml(next) + '">Advance</button>' : '') +
         '<button class="button button-secondary button-small" type="button" data-save-controls>Save controls</button>' +
@@ -68,7 +70,7 @@ function renderFinalRows(records) {
 }
 
 function render(container, data, activeFilter = 'ALL') {
-  const requests = (data.queues?.processing || []).filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage));
+  const requests = (data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED');
   const peakSeason = Number(data.queueSettings?.peak_season_tor || 0) === 1;
   const visibleRequests = requests.filter((request) => matchesFilter(request, activeFilter, peakSeason));
   container.innerHTML =
@@ -100,6 +102,20 @@ function render(container, data, activeFilter = 'ALL') {
       if (quickReprint) { await reprintDocument(container, quickReprint); return; }
       const quickClaim = event.target.closest('[data-quick-claim]');
       if (quickClaim) { const input = container.querySelector('[data-claim-input]'); input.value = quickClaim.dataset.quickClaim; activateRegistrarView(container, 'claims'); container.querySelector('[data-claim-form]').requestSubmit(); return; }
+      const counterRelease = event.target.closest('[data-release-counter]');
+      if (counterRelease) {
+        counterRelease.disabled = true;
+        try {
+          await apiRequest('/staff/claims/release', { method: 'POST', body: { code: counterRelease.dataset.code, claim_mode: 'personal' } });
+          setNotice(container, 'Document marked RELEASED and moved to Recently Released.', 'success');
+          await load(container, container.dataset.activeFilter || 'ALL');
+          activateRegistrarView(container, 'claims');
+        } catch (error) {
+          setNotice(container, error.message || 'The document could not be released.', 'error');
+          counterRelease.disabled = false;
+        }
+        return;
+      }
       const printButton = event.target.closest('[data-print-document]');
       if (printButton) { printDocument(container); return; }
       const releaseAction = event.target.closest('[data-release-document]');
@@ -124,11 +140,11 @@ function render(container, data, activeFilter = 'ALL') {
       const urgentFlag = row.querySelector('[data-urgent-flag]').checked;
       const body = { release_window: releaseWindow, urgent_flag: urgentFlag };
       if (action.hasAttribute('data-advance-stage')) body.workflow_stage = action.dataset.advanceStage;
-      if (action.hasAttribute('data-mark-ready-for-claim')) body.workflow_stage = 'READY_FOR_PICKUP';
+      if (action.hasAttribute('data-mark-ready-for-claim')) body.workflow_stage = 'READY_FOR_CLAIM';
       action.disabled = true;
       try {
         await apiRequest('/staff/requests/' + encodeURIComponent(requestId), { method: 'PATCH', body });
-        setNotice(container, action.hasAttribute('data-mark-ready-for-claim') ? 'Claim number and QR issued. Request is Ready for Claim.' : 'Request controls saved.', 'success');
+        setNotice(container, action.hasAttribute('data-mark-ready-for-claim') ? 'Marked Ready for Claim — Claim Number & QR Code issued and moved to Claims & Release Counter.' : 'Request controls saved.', 'success');
         await load(container, container.dataset.activeFilter || 'ALL');
       } catch (error) {
         setNotice(container, error.message || 'The request could not be updated.', 'error');
@@ -144,10 +160,12 @@ function buildRegistrarViews(container, data) {
   const queuePanel = container.querySelector(':scope > .panel');
   const claimPanel = container.querySelector('[data-claim-panel]');
   const finalPanel = container.querySelector('[data-final-clearance-panel]');
-  const ready = data.queues?.readyForClaim || (data.queues?.processing || []).filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
-  const released = data.queues?.recentlyReleased || (data.queues?.processing || []).filter((request) => request.workflow_stage === 'RELEASED').slice(0, 20);
+  const allRequests = [...(data.queues?.processing || []), ...(data.queues?.readyForClaim || []), ...(data.queues?.recentlyReleased || [])];
+  const uniqueRequests = [...new Map(allRequests.map((request) => [String(request.id), request])).values()];
+  const ready = uniqueRequests.filter(isReady);
+  const released = uniqueRequests.filter((request) => request.workflow_stage === 'RELEASED').sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
   const layout = document.createElement('div'); layout.className = 'registrar-layout';
-  const processingCount = (data.queues?.processing || []).filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage)).length;
+  const processingCount = (data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED').length;
   const finalCount = (data.queues?.finalClearanceSignOff || []).length;
   layout.innerHTML = '<aside class="registrar-sidebar" data-registrar-sidebar><button class="registrar-sidebar-toggle" type="button" data-sidebar-toggle aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Registrar workspace"><button class="registrar-nav-item" type="button" data-registrar-view="final" title="Final Clearance Sign-Off"><span class="registrar-nav-icon" aria-hidden="true">✓</span><span class="sidebar-label">Final Clearance Sign-Off</span><span class="registrar-count">' + finalCount + '</span></button><button class="registrar-nav-item is-active" type="button" data-registrar-view="processing" title="Document Processing"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Document Processing</span><span class="registrar-count">' + processingCount + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="claims" title="Claims & Release Counter"><span class="registrar-nav-icon" aria-hidden="true">▣</span><span class="sidebar-label">Claims &amp; Release Counter</span><span class="registrar-count">' + ready.length + '</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-view-panel="final"></section><section class="registrar-view" data-view-panel="processing" hidden></section><section class="registrar-view" data-view-panel="claims" hidden></section></div></div>';
   container.append(layout);
@@ -167,8 +185,8 @@ function buildRegistrarViews(container, data) {
 }
 
 function quickTransactionList(ready, released) {
-  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap">' + escapeHtml(request.claim_code || 'No claim code') + '<br><span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(releasedMode ? formatDate(request.released_at) : formatDate(request.created_at)) + '</td><td><button class="button button-secondary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_code || request.tracking_code) + '">' + (releasedMode ? 'Reprint' : 'Open claimant') + '</button></td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
-  return '<section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Ready for Claim</h2><p class="panel-description">Select a waiting claimant to verify and prepare the document.</p></div><span class="role-pill">' + ready.length + ' waiting</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / Tracking</th><th>Ready since</th><th>Action</th></tr></thead><tbody>' + rows(ready) + '</tbody></table></div></section><section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Recently Released</h2><p class="panel-description">Released transactions remain available for authorized reprints.</p></div><span class="role-pill">' + released.length + ' recent</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / Tracking</th><th>Released</th><th>Action</th></tr></thead><tbody>' + rows(released, true) + '</tbody></table></div></section>';
+  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + escapeHtml(request.claim_number || request.claim_code || 'No claim code') + '</strong><br>' + (request.qr_code ? '<img class="pickup-qr-image" width="80" height="80" src="' + escapeHtml(request.qr_code) + '" alt="QR for claim ' + escapeHtml(request.claim_number || request.claim_code) + '"><br>' : '') + '<span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(formatDate(releasedMode ? request.released_at : (request.ready_for_claim_at || request.claim_issued_at || request.created_at))) + '</td><td>' + (releasedMode ? '<button class="button button-secondary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_code || request.tracking_code) + '">Reprint</button>' : '<button class="button button-primary button-small" type="button" data-release-counter data-code="' + escapeHtml(request.claim_number || request.claim_code || request.tracking_code) + '">Mark Released</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
+  return '<section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Ready for Claim</h2><p class="panel-description">Claim Number and QR Code are ready for verification and release.</p></div><span class="role-pill">' + ready.length + ' waiting</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / QR / Tracking</th><th>Ready since</th><th>Action</th></tr></thead><tbody>' + rows(ready) + '</tbody></table></div></section><section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Recently Released</h2><p class="panel-description">Released transactions remain available for authorized reprints.</p></div><span class="role-pill">' + released.length + ' recent</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim Number</th><th>Released</th><th>Action</th></tr></thead><tbody>' + rows(released, true) + '</tbody></table></div></section>';
 }
 
 function activateRegistrarView(container, name) {

@@ -168,7 +168,10 @@ function persistSharedStore(state) {
       body: JSON.stringify({ store_key: SUPABASE_STORE_KEY, payload: JSON.parse(snapshot) }),
     });
     if (!response.ok) throw await supabaseError(response, 'store upsert to cmdi_store.payload');
-  }).catch((error) => console.error('[CMDI] Supabase sync request error:', error));
+  }).catch((error) => {
+    console.error('[CMDI] Supabase sync request error:', error);
+    throw error;
+  });
 }
 
 async function writeRemoteNow(state) {
@@ -438,8 +441,8 @@ function studentDashboard(state, user) {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
     clearanceProgress: { cleared, total: 7 },
     kpis: {
-      activeRequests: requests.filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage)).length,
-      readyForPickup: requests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP').length,
+      activeRequests: requests.filter((request) => !['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM', 'RELEASED'].includes(request.workflow_stage)).length,
+      readyForPickup: requests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)).length,
       queuedRequests: requests.filter((request) => request.queued_for_next_day).length,
       clearedSignatories: cleared,
     },
@@ -572,7 +575,7 @@ function getStaffWorkspace(state, user) {
     if (normalized) writeStore(state);
     const registrarRequests = joinedRequests(state);
     queues.processing = registrarRequests;
-    queues.readyForClaim = registrarRequests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
+    queues.readyForClaim = registrarRequests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage));
     queues.recentlyReleased = registrarRequests.filter((request) => request.workflow_stage === 'RELEASED')
       .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
     queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
@@ -656,7 +659,7 @@ function updateStaffRequest(state, actor, id, body) {
       changes.push('urgent_flag');
     }
     if (body.workflow_stage !== undefined) {
-      const markingReady = body.workflow_stage === 'READY_FOR_PICKUP';
+      const markingReady = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(body.workflow_stage);
       const currentIndex = WORKFLOW_STAGES.indexOf(request.workflow_stage);
       if (!markingReady && WORKFLOW_STAGES[currentIndex + 1] !== body.workflow_stage) throw new LocalRuleError('Requests advance one workflow stage at a time.', 409, 'INVALID_WORKFLOW_TRANSITION');
       if (doc?.requires_clearance && request.workflow_stage === 'CLEARANCE_CHECK') {
@@ -665,7 +668,7 @@ function updateStaffRequest(state, actor, id, body) {
       }
       if (body.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_proof_ref) throw new LocalRuleError('A payment proof is required before payment verification.', 422, 'PAYMENT_PROOF_REQUIRED');
       if (body.workflow_stage === 'PROCESSING' && !request.payment_verified) throw new LocalRuleError('Payment must be verified before processing.', 422, 'PAYMENT_NOT_VERIFIED');
-      if (body.workflow_stage === 'READY_FOR_PICKUP') {
+      if (markingReady) {
         if (!request.payment_verified || !request.release_window) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
         const records = userClearances(state, request.student_user_id);
         if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
@@ -673,10 +676,11 @@ function updateStaffRequest(state, actor, id, body) {
         request.claim_number = request.claim_code;
         request.claim_used = false;
         request.claim_issued_at = new Date().toISOString();
-        request.qr_payload = request.claim_code;
+        request.ready_for_claim_at = request.claim_issued_at;
+        request.qr_payload = JSON.stringify({ claim_number: request.claim_number, tracking_code: request.tracking_code });
         request.qr_code = qrDataUrl(request.qr_payload);
       }
-      request.workflow_stage = body.workflow_stage;
+      request.workflow_stage = markingReady ? 'READY_FOR_CLAIM' : body.workflow_stage;
       changes.push('workflow_stage');
     }
   } else throw new LocalRuleError('Your role cannot update document requests.', 403, 'ROLE_FORBIDDEN');
@@ -733,7 +737,7 @@ function verifyClaim(state, actor, rawCode) {
   const blockers = [];
   if (!summary.payment_verified || summary.payment_status === 'REJECTED') blockers.push('Payment has not been verified.');
   if (!summary.clearance_complete) blockers.push('Student clearances are incomplete.');
-  if (request.workflow_stage !== 'READY_FOR_PICKUP') blockers.push('Request is not ready for claim.');
+  if (!['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)) blockers.push('Request is not ready for claim.');
   if (request.claim_used || request.released_at) blockers.push('This claim code has already been used or released.');
   return { request: summary, eligible: blockers.length === 0, blockers };
 }
@@ -872,7 +876,7 @@ function qrDataUrl(trackingCode) {
 function buildPickupPass(state, user, id) {
   const request = state.requests.find((entry) => entry.id === Number(id) && entry.student_user_id === user.id);
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
-  if (request.workflow_stage !== 'READY_FOR_PICKUP') throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
+  if (!['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)) throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
   const document = state.catalog.find((entry) => entry.id === request.document_id);
   const payload = request.qr_payload || request.claim_number || request.claim_code;
   return { trackingCode: request.tracking_code, claimCode: request.claim_number || request.claim_code, studentName: user.full_name, studentId: String(user.school_or_emp_id || user.id), documentName: document?.name, releaseWindow: request.release_window, verificationData: payload, qrPayload: payload, qrCode: request.qr_code || qrDataUrl(payload), counterInstructions: 'Present this pass and a valid ID at the Registrar’s Claims & Release Counter.' };
