@@ -294,27 +294,6 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     }
     if (activeStep < 4) showStep(activeStep + 1);
   });
-  documentObject('clearance-proceed').addEventListener('click', (event) => {
-    event.preventDefault();
-    if (!currentDocument()) {
-      setMessage('Choose a document in Step 1 before proceeding to payment.');
-      showStep(1);
-      documentObject('step-one-title').focus();
-      return;
-    }
-    renderPrerequisite();
-    const blockers = blockersFor(currentDocument());
-    if (blockers.length) {
-      showClearanceWarning(blockers);
-      return;
-    }
-    clearClearanceWarning();
-    setMessage('');
-    showStep(3);
-    const paymentHeading = documentObject('step-three-title');
-    paymentHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    paymentHeading.focus({ preventScroll: true });
-  });
   backButton.addEventListener('click', () => { if (activeStep > 1) showStep(activeStep - 1); });
 
   form.addEventListener('submit', async (event) => {
@@ -359,5 +338,34 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     }
   });
 
+  function goToPayment() {
+    if (!currentDocument()) {
+      showStep(1);
+      setMessage('Choose a document in Step 1 before proceeding to payment.');
+      documentObject('step-one-title').focus();
+      return false;
+    }
+    const quantityValue = Number(quantity.value);
+    if (!Number.isInteger(quantityValue) || quantityValue < 1 || quantityValue > 20) {
+      showStep(1);
+      setMessage('Quantity must be a whole number from 1 to 20.');
+      documentObject('quantity').focus();
+      return false;
+    }
+    const blockers = blockersFor(currentDocument());
+    if (blockers.length) {
+      renderPrerequisite();
+      showClearanceWarning(blockers);
+      return false;
+    }
+    clearClearanceWarning();
+    showStep(3);
+    const paymentHeading = documentObject('step-three-title');
+    paymentHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    paymentHeading.focus({ preventScroll: true });
+    return true;
+  }
+
   showStep(1);
+  return { goToPayment };
 }

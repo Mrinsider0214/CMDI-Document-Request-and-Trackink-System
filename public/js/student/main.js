@@ -31,6 +31,12 @@ function switchTab(name, focusButton = false) {
   if (name === 'request') ensureWizard();
 }
 
+async function proceedToWizardPayment() {
+  switchTab('request', true);
+  const wizard = await ensureWizard();
+  wizard?.goToPayment();
+}
+
 function wireTabs() {
   document.querySelectorAll('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.tab));
@@ -110,7 +116,10 @@ function startLiveUpdates() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  initClearance();
+  initClearance({
+    getClearances: () => snapshot?.clearances || [],
+    onProceed: proceedToWizardPayment,
+  });
   wireTabs();
   setClearanceLoading();
   setPickupLoading();

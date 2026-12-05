@@ -4,6 +4,7 @@ const SIGNATORIES = [
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
   'Cashier / Finance', 'Program Head', 'Registrar',
 ];
+const PROCEED_WARNING = 'You can proceed to the next step only after all signatories have signed off on your clearance.';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -61,7 +62,38 @@ export function setClearanceLoading() {
   state.textContent = 'Loading clearance records…';
 }
 
-export function initClearance() {
+export function initClearance({ getClearances = () => [], onProceed = () => {} } = {}) {
+  const proceedButton = document.getElementById('clearance-proceed');
+  const inlineAlert = document.getElementById('clearance-proceed-alert');
+  const toast = document.getElementById('clearance-proceed-toast');
+  let toastTimer;
+  proceedButton.addEventListener('click', (event) => {
+    event.preventDefault();
+    const records = getClearances() || [];
+    const byRole = new Map(records.map((record) => [record.signatory_role, record]));
+    const remaining = SIGNATORIES.filter((role) => {
+      const status = String(byRole.get(role)?.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ');
+      return !['CLEARED', 'APPROVED'].includes(status);
+    });
+    if (remaining.length) {
+      const detail = PROCEED_WARNING + ' Remaining: ' + remaining.join(', ') + '.';
+      inlineAlert.textContent = detail;
+      inlineAlert.classList.remove('hidden');
+      toast.textContent = detail;
+      toast.classList.remove('hidden');
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => toast.classList.add('hidden'), 7000);
+      inlineAlert.focus();
+      return;
+    }
+    inlineAlert.textContent = '';
+    inlineAlert.classList.add('hidden');
+    toast.textContent = '';
+    toast.classList.add('hidden');
+    window.clearTimeout(toastTimer);
+    onProceed();
+  });
+
   document.getElementById('download-clearance').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (button.disabled) return;
