@@ -171,9 +171,9 @@ function render(container, data, activeFilter = 'ALL') {
       const quickClaim = event.target.closest('[data-quick-claim]');
       if (quickClaim) { const input = container.querySelector('[data-claim-input]'); input.value = quickClaim.dataset.quickClaim; activateRegistrarView(container, 'claims'); container.querySelector('[data-claim-form]').requestSubmit(); return; }
       const printButton = event.target.closest('[data-print-document]');
-      if (printButton) { event.preventDefault(); printDocument(container); return; }
+      if (printButton) { event.preventDefault(); event.stopPropagation(); printDocument(container); return; }
       const printReleaseAction = event.target.closest('[data-print-release]');
-      if (printReleaseAction) { event.preventDefault(); await releaseDocument(container, printReleaseAction, event); return; }
+      if (printReleaseAction) { event.preventDefault(); event.stopPropagation(); await releaseDocument(container, printReleaseAction, event); return; }
       const reprintAction = event.target.closest('[data-reprint-document]');
       if (reprintAction) { await reprintDocument(container, reprintAction); return; }
       if (event.target.closest('[data-camera-scan]')) { startCameraScan(container); return; }
@@ -353,8 +353,15 @@ function printDocument(container) {
     document.body.classList.remove('print-cmdi-document');
     window.removeEventListener('afterprint', cleanup);
   };
-  window.addEventListener('afterprint', cleanup, { once: true });
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
+  window.addEventListener('afterprint', () => {
+    cleanup();
+    window.scrollTo(scrollX, scrollY);
+  }, { once: true });
   window.print();
+  // Print dialogs and some browser print previews restore the document at the top.
+  window.scrollTo(scrollX, scrollY);
   // Some browsers do not emit afterprint (for example when printing is canceled).
   window.setTimeout(cleanup, 30000);
 }
@@ -366,6 +373,7 @@ function printableView(request, issuedAt, claimMode) {
 
 async function releaseDocument(container, button, event) {
   event?.preventDefault();
+  event?.stopPropagation();
   const mode = container.querySelector('input[name="claim-mode"]:checked')?.value;
   const validation = container.querySelector('[data-release-validation]');
   if (!mode) { if (validation) validation.textContent = 'Choose whether the document was claimed personally or by an authorized representative.'; return; }
@@ -401,9 +409,16 @@ async function releaseDocument(container, button, event) {
       return;
     }
     activateRegistrarView(container, 'claims');
+    const readyRows = container.querySelectorAll('[data-view-panel="claims"] [data-ready-request], [data-view-panel="claims"] [data-ready-tracking]');
+    const releasedRows = container.querySelectorAll('[data-view-panel="claims"] [data-released-request]');
+    const wasRemovedFromReady = ![...readyRows].some((row) => row.dataset.readyRequest === String(request.id)
+      || row.dataset.readyTracking === request.tracking_code);
+    const wasAddedToReleased = [...releasedRows].some((row) => row.dataset.releasedCode === String(request.claim_code || request.tracking_code));
     const refreshedResult = container.querySelector('[data-claim-result]');
     refreshedResult.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + printableView(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
-    container.querySelector('[data-claim-message]').textContent = 'Release saved. Status: RELEASED. The request was removed from Ready for Claim and added to Recently Released.';
+    container.querySelector('[data-claim-message]').textContent = wasRemovedFromReady && wasAddedToReleased
+      ? 'Release saved. Status: RELEASED. The request was removed from Ready for Claim and added to Recently Released.'
+      : 'Release saved as RELEASED, but the refreshed lists did not confirm the queue move. Reload the workspace and verify the request.';
   } catch (error) {
     const message = container.querySelector('[data-claim-message]');
     if (message) message.textContent = error.message || 'Release failed.';
