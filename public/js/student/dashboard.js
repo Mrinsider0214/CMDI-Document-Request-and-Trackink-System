@@ -32,9 +32,10 @@ function money(value) {
 }
 
 function statusClass(request) {
-  if (request.queued_for_next_day) return 'status-queued';
-  if (request.workflow_stage === 'READY_FOR_PICKUP') return 'status-ready';
+  if (['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '))) return 'status-ready';
   if (request.workflow_stage === 'RELEASED') return 'status-ready';
+  if (request.clearance_hold) return 'status-hold';
+  if (request.queued_for_next_day && !request.clearance_complete) return 'status-queued';
   return 'status-pending';
 }
 
@@ -149,14 +150,16 @@ export function renderDashboard(data) {
     list.innerHTML = '<div class="empty-state"><strong>No requests yet.</strong><br>Start a document request to see its progress here.</div>';
   } else {
     list.innerHTML = requests.map((request) => {
-      const status = request.workflow_stage === 'RELEASED' ? 'RELEASED' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'READY FOR CLAIM' : request.queued_for_next_day ? 'QUEUED FOR NEXT WORKING DAY' : 'FOR PROCESSING';
+      const ready = ['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '));
+      const status = request.workflow_stage === 'RELEASED' ? 'RELEASED' : ready ? 'READY FOR CLAIM' : request.clearance_hold ? 'HOLD' : request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day && !request.clearance_complete ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
+      const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">Present this pass and a valid ID at the Registrar’s Claims &amp; Release Counter.</p></div></section>' : '';
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
         '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +
         '<div class="request-meta"><span>Quantity: ' + escapeHtml(request.quantity) + '</span><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
         '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') + '</div>' +
-        renderRequestProgress(request) + '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button></article>';
+        renderRequestProgress(request) + pickupPass + '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button></article>';
     }).join('');
   }
 

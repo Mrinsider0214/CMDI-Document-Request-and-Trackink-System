@@ -4,12 +4,7 @@ import { bindClearanceActions, clearanceTable, escapeHtml, formatDate, setNotice
 export const title = 'Registrar';
 export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
 
-const NEXT_STAGE = {
-  SUBMITTED: 'CLEARANCE_CHECK',
-  CLEARANCE_CHECK: 'PAYMENT_VERIFICATION',
-  PAYMENT_VERIFICATION: 'PROCESSING',
-  PROCESSING: 'READY_FOR_PICKUP',
-};
+const NEXT_STAGE = { SUBMITTED: 'CLEARANCE_CHECK', CLEARANCE_CHECK: 'PAYMENT_VERIFICATION' };
 const FILTERS = [
   ['ALL', 'All'],
   ['ONE_DAY', '1-Day Release Window · 9–11 AM / 2–4 PM'],
@@ -50,12 +45,14 @@ function renderQueueRows(requests) {
       '<td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + ' · ' + escapeHtml(request.program_level) + '</span></td>' +
       '<td class="wide-cell">' + escapeHtml(request.document_name) + '<br><span class="account-label">' + escapeHtml(request.processing_days_label) + '</span></td>' +
       '<td class="nowrap">' + escapeHtml(formatDate(request.created_at)) + '</td>' +
-      '<td>' + (request.queued_for_next_day ? statusBadge('HOLD') : statusBadge('CLEARED')) + '</td>' +
+      '<td>' + (request.clearance_hold ? statusBadge('HOLD') : request.payment_verified ? statusBadge('FOR PROCESSING') : statusBadge('IN QUEUE')) + '</td>' +
       '<td>' + (urgent ? statusBadge('URGENT') : '—') + '</td>' +
       '<td><select class="compact-select" data-release-window aria-label="Release window for ' + escapeHtml(request.tracking_code) + '"><option value="">Unassigned</option><option value="09:00-11:00"' + (releaseValue === '09:00-11:00' ? ' selected' : '') + '>9–11 AM</option><option value="14:00-16:00"' + (releaseValue === '14:00-16:00' ? ' selected' : '') + '>2–4 PM</option></select></td>' +
       '<td><label class="checkbox-field"><input data-urgent-flag type="checkbox"' + (urgent ? ' checked' : '') + '> Urgent</label></td>' +
       '<td class="cell-actions">' +
-        (next ? '<button class="button button-primary button-small" type="button" data-advance-stage="' + escapeHtml(next) + '">' + (next === 'READY_FOR_PICKUP' ? 'Ready for Claim' : 'Advance') + '</button>' : '<span class="account-label">Ready for Claim</span>') +
+        (request.payment_verified && request.clearance_complete && request.workflow_stage !== 'READY_FOR_PICKUP'
+          ? '<button class="button button-primary button-small" type="button" data-mark-ready-for-claim>Mark Ready for Claim</button>'
+          : next ? '<button class="button button-primary button-small" type="button" data-advance-stage="' + escapeHtml(next) + '">Advance</button>' : '') +
         '<button class="button button-secondary button-small" type="button" data-save-controls>Save controls</button>' +
       '</td></tr>';
   }).join('');
@@ -121,16 +118,17 @@ function render(container, data, activeFilter = 'ALL') {
       const row = event.target.closest('[data-registrar-row]');
       if (!row) return;
       const requestId = row.dataset.registrarRow;
-      const action = event.target.closest('[data-advance-stage], [data-save-controls]');
+      const action = event.target.closest('[data-advance-stage], [data-mark-ready-for-claim], [data-save-controls]');
       if (!action) return;
       const releaseWindow = row.querySelector('[data-release-window]').value || null;
       const urgentFlag = row.querySelector('[data-urgent-flag]').checked;
       const body = { release_window: releaseWindow, urgent_flag: urgentFlag };
       if (action.hasAttribute('data-advance-stage')) body.workflow_stage = action.dataset.advanceStage;
+      if (action.hasAttribute('data-mark-ready-for-claim')) body.workflow_stage = 'READY_FOR_PICKUP';
       action.disabled = true;
       try {
         await apiRequest('/staff/requests/' + encodeURIComponent(requestId), { method: 'PATCH', body });
-        setNotice(container, body.workflow_stage === 'READY_FOR_PICKUP' ? 'Claim number and QR issued. Request is Ready for Claim.' : 'Request controls saved.', 'success');
+        setNotice(container, action.hasAttribute('data-mark-ready-for-claim') ? 'Claim number and QR issued. Request is Ready for Claim.' : 'Request controls saved.', 'success');
         await load(container, container.dataset.activeFilter || 'ALL');
       } catch (error) {
         setNotice(container, error.message || 'The request could not be updated.', 'error');

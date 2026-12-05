@@ -13,8 +13,9 @@ function money(value) {
 
 function statusFor(request) {
   if (request.workflow_stage === 'RELEASED') return 'RELEASED';
-  if (request.workflow_stage === 'READY_FOR_PICKUP') return 'READY FOR CLAIM';
-  return request.queued_for_next_day ? 'QUEUED FOR NEXT WORKING DAY' : 'FOR PROCESSING';
+  if (['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '))) return 'READY FOR CLAIM';
+  if (request.clearance_hold) return 'HOLD';
+  return request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
 }
 
 function renderCard(request) {
@@ -23,7 +24,7 @@ function renderCard(request) {
   const name = element('div');
   name.append(element('h3', 'request-name', request.document_name), element('span', 'tracking-code', request.tracking_code));
   const status = statusFor(request);
-  const badge = element('span', 'status-badge ' + (status === 'READY FOR CLAIM' || status === 'RELEASED' ? 'status-ready' : request.queued_for_next_day ? 'status-queued' : 'status-pending'), status);
+  const badge = element('span', 'status-badge ' + (status === 'READY FOR CLAIM' || status === 'RELEASED' ? 'status-ready' : status === 'HOLD' ? 'status-hold' : status.includes('QUEUED') ? 'status-queued' : 'status-pending'), status);
   heading.append(name, badge);
   const meta = element('div', 'request-meta');
   meta.append(
@@ -37,17 +38,29 @@ function renderCard(request) {
   sync.type = 'button';
   sync.dataset.pickupSync = '';
   card.append(sync);
-  if (request.workflow_stage === 'READY_FOR_PICKUP') {
-    const button = element('button', 'button button-primary button-small', 'Load Claim Number & QR Code');
-    button.type = 'button';
-    button.dataset.pickupRequestId = String(request.id);
-    const pass = element('div', 'pickup-pass-content hidden');
-    pass.dataset.pickupPass = '';
-    card.append(button, pass);
+  if (status === 'READY FOR CLAIM') {
+    const pass = element('section', 'pickup-pass-content');
+    pass.setAttribute('aria-label', 'Official pickup pass');
+    const qr = element('div', 'pickup-qr');
+    if (request.qr_code && String(request.qr_code).startsWith('data:image/')) {
+      const image = element('img', 'pickup-qr-image');
+      image.src = request.qr_code;
+      image.alt = 'Scannable QR code for claim ' + (request.claim_number || request.claim_code || '');
+      qr.append(image);
+    } else if (window.QRCode && (request.qr_payload || request.claim_number || request.claim_code)) {
+      const payload = request.qr_payload || JSON.stringify({ claim_code: request.claim_number || request.claim_code, tracking_code: request.tracking_code });
+      new QRCode(qr, { text: payload, width: 220, height: 220 });
+    }
+    const details = element('div', 'pickup-pass-details');
+    details.append(element('h4', 'card-title', request.document_name), element('p', 'claim-number', 'Claim Number: ' + (request.claim_number || request.claim_code || 'Pending')),
+      element('p', 'card-description', 'Release window: ' + (request.release_window || 'Contact the Registrar')),
+      element('p', 'card-description', 'Present this pass and a valid ID at the Registrar’s Claims & Release Counter.'));
+    pass.append(qr, details);
+    card.append(pass);
   } else if (request.workflow_stage === 'RELEASED') {
     card.append(element('p', 'pickup-status-banner', 'This document has been released.'));
   } else {
-    card.append(element('p', 'pickup-status-banner', 'Your document is currently being processed by the Registrar\'s Office. Your Claim Number and QR Code will appear here automatically once marked Ready for Claim.'));
+    card.append(element('p', 'pickup-status-banner', status === 'HOLD' ? 'One or more signatories have an active hold or pending clearance.' : 'Your document is in the Registrar queue. The pickup pass will appear here when marked Ready for Claim.'));
   }
   return card;
 }

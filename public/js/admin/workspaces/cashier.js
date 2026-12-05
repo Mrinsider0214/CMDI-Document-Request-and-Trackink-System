@@ -28,7 +28,7 @@ function render(container, data) {
         '<td class="nowrap">' + money(request.amount_paid) + '<br><span class="account-label">' + escapeHtml(request.payment_method || '—') + ' · Ref: ' + escapeHtml(request.payment_reference || '—') + '<br>' + escapeHtml(formatDate(request.payment_submitted_at)) + '</span></td>' +
         '<td>' + (request.has_payment_proof ? '<button class="button button-secondary button-small" type="button" data-payment-action="proof" data-request-id="' + escapeHtml(request.id) + '">View Receipt / Proof</button>' : '<span class="status-badge status-hold">Missing proof</span>') + '</td>' +
         '<td><label class="sr-only" for="amount-' + escapeHtml(request.id) + '">Received amount for ' + escapeHtml(request.tracking_code) + '</label><input id="amount-' + escapeHtml(request.id) + '" class="compact-input payment-amount" type="number" min="0" step="0.01" inputmode="decimal" value="' + escapeHtml(request.amount_paid ?? '') + '" aria-label="Received amount for ' + escapeHtml(request.tracking_code) + '"></td>' +
-        '<td class="cell-actions"><button class="button button-success button-small" type="button" data-payment-action="verify" data-request-id="' + escapeHtml(request.id) + '"' + (request.has_payment_proof ? '' : ' disabled') + '>Verify / Approve Payment</button><button class="button button-danger button-small" type="button" data-payment-action="reject" data-request-id="' + escapeHtml(request.id) + '">Reject / Request Re-upload</button></td></tr>').join('') +
+        '<td class="cell-actions"><button class="button button-success button-small" type="button" data-payment-action="verify" data-request-id="' + escapeHtml(request.id) + '"' + (request.has_payment_proof ? '' : ' disabled') + '>Verify Payment</button><button class="button button-danger button-small" type="button" data-payment-action="reject" data-request-id="' + escapeHtml(request.id) + '">Reject / Request Re-upload</button></td></tr>').join('') +
       '</tbody></table></div>' : '<div class="state state-empty">No payment slips are waiting for verification.</div>') +
     '</section>' +
     '<section class="panel verified-payments-panel"><header class="panel-header"><div><h2 class="panel-title">Verified Payments</h2><p class="panel-description">Completed payment checks, shown for reference.</p></div><span class="role-pill">' + verifiedPayments.length + ' verified</span></header>' +
@@ -71,7 +71,7 @@ function render(container, data) {
       try {
         const verifiedAt = new Date();
         const body = action === 'verify'
-          ? { payment_verified: true, amount_received: received }
+          ? { payment_verified: true, payment_status: 'VERIFIED', workflow_stage: 'PROCESSING', amount_received: received }
           : { payment_verified: false, remarks };
         await apiRequest('/staff/requests/' + encodeURIComponent(button.dataset.requestId), { method: 'PATCH', body });
         await load(container);

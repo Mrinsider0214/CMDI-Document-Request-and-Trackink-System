@@ -416,10 +416,17 @@ function joinedRequests(state, userId = null) {
     .map((request) => {
       const user = state.users.find((entry) => entry.id === request.student_user_id);
       const document = state.catalog.find((entry) => entry.id === request.document_id);
+      const clearances = userClearances(state, request.student_user_id);
+      const clearanceComplete = clearances.length === 7 && clearances.every((record) => record.status === 'CLEARED');
+      const clearanceHold = clearances.some((record) => ['ON HOLD', 'HOLD', 'PENDING'].includes(String(record.status || '').toUpperCase()));
+      if (clearanceComplete) request.queued_for_next_day = false;
+      if (['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase())) request.payment_verified = true;
+      if (request.payment_verified && ['PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'PAYMENT_VERIFICATION'].includes(String(request.workflow_stage || '').toUpperCase())) request.workflow_stage = 'PROCESSING';
       return { ...request, full_name: user?.full_name, school_or_emp_id: user?.school_or_emp_id,
         program_level: user?.program_level, document_name: document?.name, document_code: document?.code,
         processing_days_label: document?.processing_days_label, doc_stamp_fee: document?.doc_stamp_fee,
-        requires_clearance: document?.requires_clearance };
+        requires_clearance: document?.requires_clearance, clearance_complete: clearanceComplete,
+        clearance_hold: clearanceHold };
     }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
@@ -546,9 +553,27 @@ function getStaffWorkspace(state, user) {
   }
   const data = { role, queues };
   if (role === 'Registrar') {
-    queues.processing = allRequests;
-    queues.readyForClaim = allRequests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
-    queues.recentlyReleased = allRequests.filter((request) => request.workflow_stage === 'RELEASED')
+    let normalized = false;
+    for (const request of state.requests) {
+      const clearances = userClearances(state, request.student_user_id);
+      if (clearances.length === 7 && clearances.every((record) => record.status === 'CLEARED') && request.queued_for_next_day) {
+        request.queued_for_next_day = false;
+        normalized = true;
+      }
+      if (['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase()) && !request.payment_verified) {
+        request.payment_verified = true;
+        normalized = true;
+      }
+      if (request.payment_verified && ['PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'PAYMENT_VERIFICATION'].includes(String(request.workflow_stage || '').toUpperCase())) {
+        request.workflow_stage = 'PROCESSING';
+        normalized = true;
+      }
+    }
+    if (normalized) writeStore(state);
+    const registrarRequests = joinedRequests(state);
+    queues.processing = registrarRequests;
+    queues.readyForClaim = registrarRequests.filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
+    queues.recentlyReleased = registrarRequests.filter((request) => request.workflow_stage === 'RELEASED')
       .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
     queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
@@ -598,11 +623,15 @@ function updateStaffRequest(state, actor, id, body) {
       if (!Number.isFinite(received) || received !== expected) throw new LocalRuleError('Received payment must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
       request.payment_verified = true;
       request.payment_status = 'VERIFIED';
+      request.workflow_stage = 'PROCESSING';
+      request.claim_code = null;
+      request.claim_number = null;
+      request.qr_code = null;
+      request.qr_payload = null;
       request.verified_amount = received / 100;
       request.verified_by = actor.id;
       request.verified_at = new Date().toISOString();
-      if (['SUBMITTED', 'AWAITING_PAYMENT'].includes(request.workflow_stage)) request.workflow_stage = 'PAYMENT_VERIFIED';
-      changes.push('payment_verified', 'payment_status', 'verified_amount', 'verified_by', 'verified_at');
+      changes.push('payment_verified', 'payment_status', 'workflow_stage', 'verified_amount', 'verified_by', 'verified_at');
     } else if (body.payment_verified === false) {
       request.payment_verified = false;
       request.payment_status = 'REJECTED';
@@ -627,8 +656,9 @@ function updateStaffRequest(state, actor, id, body) {
       changes.push('urgent_flag');
     }
     if (body.workflow_stage !== undefined) {
+      const markingReady = body.workflow_stage === 'READY_FOR_PICKUP';
       const currentIndex = WORKFLOW_STAGES.indexOf(request.workflow_stage);
-      if (WORKFLOW_STAGES[currentIndex + 1] !== body.workflow_stage) throw new LocalRuleError('Requests advance one workflow stage at a time.', 409, 'INVALID_WORKFLOW_TRANSITION');
+      if (!markingReady && WORKFLOW_STAGES[currentIndex + 1] !== body.workflow_stage) throw new LocalRuleError('Requests advance one workflow stage at a time.', 409, 'INVALID_WORKFLOW_TRANSITION');
       if (doc?.requires_clearance && request.workflow_stage === 'CLEARANCE_CHECK') {
         const records = userClearances(state, request.student_user_id);
         if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven signatories must clear this student before processing can continue.', 422, 'CLEARANCE_INCOMPLETE');
@@ -639,9 +669,12 @@ function updateStaffRequest(state, actor, id, body) {
         if (!request.payment_verified || !request.release_window) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
         const records = userClearances(state, request.student_user_id);
         if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
-        request.claim_code ||= nextClaimCode(state);
+        request.claim_code ||= request.claim_number || nextClaimCode(state);
+        request.claim_number = request.claim_code;
         request.claim_used = false;
         request.claim_issued_at = new Date().toISOString();
+        request.qr_payload = request.claim_code;
+        request.qr_code = qrDataUrl(request.qr_payload);
       }
       request.workflow_stage = body.workflow_stage;
       changes.push('workflow_stage');
@@ -841,8 +874,8 @@ function buildPickupPass(state, user, id) {
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   if (request.workflow_stage !== 'READY_FOR_PICKUP') throw new LocalRuleError('The pickup pass is available when a request is ready.', 409, 'REQUEST_NOT_READY');
   const document = state.catalog.find((entry) => entry.id === request.document_id);
-  const payload = JSON.stringify({ claim_code: request.claim_code, tracking_code: request.tracking_code, student_id: String(user.school_or_emp_id || user.id) });
-  return { trackingCode: request.tracking_code, claimCode: request.claim_code, studentName: user.full_name, studentId: String(user.school_or_emp_id || user.id), documentName: document?.name, releaseWindow: request.release_window, verificationData: payload, qrPayload: payload };
+  const payload = request.qr_payload || request.claim_number || request.claim_code;
+  return { trackingCode: request.tracking_code, claimCode: request.claim_number || request.claim_code, studentName: user.full_name, studentId: String(user.school_or_emp_id || user.id), documentName: document?.name, releaseWindow: request.release_window, verificationData: payload, qrPayload: payload, qrCode: request.qr_code || qrDataUrl(payload), counterInstructions: 'Present this pass and a valid ID at the Registrar’s Claims & Release Counter.' };
 }
 
 function clearanceCopy(state, user) {
