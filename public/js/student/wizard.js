@@ -2,7 +2,9 @@ import { apiRequest } from './api.js';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
-const STEPS = ['Select your document.', 'Review clearance requirements.', 'Choose who will collect it.', 'Review fees and upload proof of payment.'];
+const STEPS = ['Choose a document.', 'Review clearance requirements.', 'Review fees and upload proof of payment.', 'Choose who will collect it.'];
+const SIGNATORIES = ['Guidance Counselor', 'Librarian', 'OSAS', 'Research', 'Cashier / Finance', 'Program Head', 'Registrar'];
+const CLEARANCE_WARNING = 'You can proceed to the next step only after all signatories have signed off on your clearance.';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -50,8 +52,9 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   const representativeUploads = document.getElementById('representative-uploads');
   const message = document.getElementById('wizard-message');
   let catalog = [];
-  let activeStep = 0;
+  let activeStep = 1;
   let submitted = false;
+  let clearanceToastTimer;
 
   const setMessage = (text, isError = true) => {
     message.textContent = text || '';
@@ -59,13 +62,35 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   };
   const currentDocument = () => catalog.find((document) => String(document.id) === select.value);
   const clearances = () => typeof getClearances === 'function' ? getClearances() || [] : [];
-  const blockersFor = (document) => {
-    if (!document?.requires_clearance) return [];
+  const blockersFor = () => {
     const records = new Map(clearances().map((record) => [record.signatory_role, record]));
-    return ['Guidance Counselor', 'Librarian', 'OSAS', 'Research', 'Cashier / Finance', 'Program Head', 'Registrar']
-      .filter((role) => records.get(role)?.status !== 'CLEARED')
+    return SIGNATORIES
+      .filter((role) => !['CLEARED', 'APPROVED'].includes(String(records.get(role)?.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ')))
       .map((role) => ({ role, status: records.get(role)?.status || 'PENDING', remarks: records.get(role)?.remarks || '' }));
   };
+
+  function clearClearanceWarning() {
+    const inline = documentObject('clearance-proceed-alert');
+    const toast = documentObject('clearance-proceed-toast');
+    inline.textContent = '';
+    inline.classList.add('hidden');
+    toast.textContent = '';
+    toast.classList.add('hidden');
+    window.clearTimeout(clearanceToastTimer);
+  }
+
+  function showClearanceWarning(blockers) {
+    const detail = CLEARANCE_WARNING + ' Remaining: ' + blockers.map(({ role }) => role).join(', ') + '.';
+    const inline = documentObject('clearance-proceed-alert');
+    const toast = documentObject('clearance-proceed-toast');
+    inline.textContent = detail;
+    inline.classList.remove('hidden');
+    toast.textContent = detail;
+    toast.classList.remove('hidden');
+    window.clearTimeout(clearanceToastTimer);
+    clearanceToastTimer = window.setTimeout(() => toast.classList.add('hidden'), 7000);
+    inline.focus();
+  }
 
   function renderEstimate() {
     const container = currentDocument();
@@ -110,10 +135,6 @@ export async function initWizard({ getClearances, onRequestCreated }) {
       description.textContent = 'Choose a document to check whether clearance is required.';
       return blockersFor(null);
     }
-    if (!selected.requires_clearance) {
-      description.textContent = 'No multi-signatory clearance prerequisite is required for this document.';
-      return [];
-    }
     const blockers = blockersFor(selected);
     if (!blockers.length) {
       description.textContent = 'All seven signatories are cleared. You may continue.';
@@ -123,11 +144,12 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     for (const blocker of blockers) {
       const item = document.createElement('li');
       item.className = 'clearance-item';
+      const statusValue = String(blocker.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ');
       const role = document.createElement('strong');
       role.textContent = blocker.role;
       const status = document.createElement('span');
-      status.className = 'status-badge ' + (blocker.status === 'HOLD' ? 'status-hold' : 'status-pending');
-      status.textContent = blocker.status;
+      status.className = 'status-badge ' + (statusValue === 'HOLD' || statusValue === 'ON HOLD' ? 'status-hold' : 'status-pending');
+      status.textContent = statusValue;
       item.append(role, status);
       if (blocker.remarks) {
         const remarks = document.createElement('p');
@@ -165,18 +187,22 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   }
 
   function showStep(index) {
+    const stepIndex = Math.max(1, Math.min(4, Number(index) || 1));
+    index = stepIndex;
     activeStep = index;
-    steps.forEach((step, stepIndex) => step.classList.toggle('is-active', stepIndex === index));
+    steps.forEach((step) => step.classList.toggle('is-active', Number(step.dataset.wizardStep) === index));
     progress.forEach((item, stepIndex) => {
-      if (stepIndex === index) item.setAttribute('aria-current', 'step');
+      item.classList.toggle('is-complete', stepIndex + 1 < index);
+      if (stepIndex + 1 === index) item.setAttribute('aria-current', 'step');
       else item.removeAttribute('aria-current');
     });
-    backButton.disabled = index === 0;
-    nextButton.classList.toggle('hidden', index === 3);
-    submitButton.classList.toggle('hidden', index !== 3);
-    documentObject('wizard-help').textContent = 'Step ' + (index + 1) + ' of 4 · ' + STEPS[index];
+    backButton.disabled = index === 1;
+    nextButton.textContent = index === 3 ? 'Next: Claiming →' : 'Next';
+    nextButton.classList.toggle('hidden', index === 2 || index === 4);
+    submitButton.classList.toggle('hidden', index !== 4);
+    documentObject('wizard-help').textContent = 'Step ' + index + ' of 4 · ' + STEPS[index - 1];
     setMessage('');
-    if (index === 1) renderPrerequisite();
+    if (index === 2) renderPrerequisite();
     if (index === 3) renderFeeSummary();
   }
 
@@ -217,7 +243,7 @@ export async function initWizard({ getClearances, onRequestCreated }) {
       state.textContent = '';
       form.classList.remove('hidden');
       submitted = false;
-      showStep(0);
+      showStep(1);
       renderEstimate();
       select.focus();
     });
@@ -238,7 +264,7 @@ export async function initWizard({ getClearances, onRequestCreated }) {
 
   select.addEventListener('change', () => {
     renderEstimate();
-    if (activeStep === 1) renderPrerequisite();
+    if (activeStep === 2) renderPrerequisite();
   });
   quantity.addEventListener('input', () => {
     renderEstimate();
@@ -255,37 +281,58 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   }));
 
   nextButton.addEventListener('click', () => {
-    if (activeStep === 0) {
+    if (activeStep === 1) {
       const value = Number(quantity.value);
       if (!currentDocument()) return setMessage('Choose a document to continue.');
       if (!Number.isInteger(value) || value < 1 || value > 20) return setMessage('Quantity must be a whole number from 1 to 20.');
     }
-    if (activeStep === 1) {
+    if (activeStep === 3) {
       if (!currentDocument()) return setMessage('Choose a document first.');
-      const blockers = renderPrerequisite();
-      if (blockers.length) return setMessage('Clearance is incomplete. Review the signatories listed above.');
+      if (!documentObject('non-refundable').checked) return setMessage('Acknowledge the non-refundable policy before continuing.');
+      const proofIssue = validateFile(documentObject('payment-proof'), 'Proof of payment');
+      if (proofIssue) return setMessage(proofIssue);
     }
-    if (activeStep === 2) {
-      const problem = validateRepresentative();
-      if (problem) return setMessage(problem);
-    }
-    if (activeStep < 3) showStep(activeStep + 1);
+    if (activeStep < 4) showStep(activeStep + 1);
   });
-  backButton.addEventListener('click', () => { if (activeStep > 0) showStep(activeStep - 1); });
+  documentObject('clearance-proceed').addEventListener('click', (event) => {
+    event.preventDefault();
+    if (!currentDocument()) {
+      setMessage('Choose a document in Step 1 before proceeding to payment.');
+      showStep(1);
+      documentObject('step-one-title').focus();
+      return;
+    }
+    renderPrerequisite();
+    const blockers = blockersFor(currentDocument());
+    if (blockers.length) {
+      showClearanceWarning(blockers);
+      return;
+    }
+    clearClearanceWarning();
+    setMessage('');
+    showStep(3);
+    const paymentHeading = documentObject('step-three-title');
+    paymentHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    paymentHeading.focus({ preventScroll: true });
+  });
+  backButton.addEventListener('click', () => { if (activeStep > 1) showStep(activeStep - 1); });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (submitted) return;
-    if (activeStep !== 3) return setMessage('Complete the first three steps before submitting.');
+    if (activeStep !== 4) return setMessage('Complete the first three steps before submitting.');
+    if (!currentDocument()) return setMessage('Choose a document before submitting.');
     if (!documentObject('non-refundable').checked) return setMessage('Acknowledge the non-refundable policy before submitting.');
     const proofIssue = validateFile(documentObject('payment-proof'), 'Proof of payment');
     if (proofIssue) return setMessage(proofIssue);
     const representativeIssue = validateRepresentative();
     if (representativeIssue) return setMessage(representativeIssue);
-    if (blockersFor(currentDocument()).length) {
+    const remainingClearances = blockersFor(currentDocument());
+    if (remainingClearances.length) {
       renderPrerequisite();
-      showStep(1);
-      return setMessage('Clearance changed and is incomplete. Review the signatories before submitting.');
+      showStep(2);
+      showClearanceWarning(remainingClearances);
+      return;
     }
     submitButton.disabled = true;
     setMessage('Submitting your request…', false);
@@ -296,7 +343,7 @@ export async function initWizard({ getClearances, onRequestCreated }) {
       renderSlip(result.paymentSlip, result.request);
       await onRequestCreated?.(result);
     } catch (error) {
-      if (error.code === 'CLEARANCE_INCOMPLETE') showStep(1);
+      if (error.code === 'CLEARANCE_INCOMPLETE') showStep(2);
       setMessage(error.message || 'Your request could not be submitted.');
       if (error.details?.length) {
         const blockers = documentObject('prerequisite-blockers');
@@ -312,5 +359,5 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     }
   });
 
-  showStep(0);
+  showStep(1);
 }
