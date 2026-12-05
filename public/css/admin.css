@@ -174,7 +174,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 @media print {
   body.print-cmdi-document * { visibility: hidden !important; }
   body.print-cmdi-document [data-printable-view], body.print-cmdi-document [data-printable-view] * { visibility: visible !important; }
-  body.print-cmdi-document [data-printable-view] { position: absolute; inset: 0; width: 100%; margin: 0; padding: 0; border: 0; background: white; }
+  body.print-cmdi-document [data-printable-view] { position: fixed; top: 0; left: 0; z-index: 2147483647; width: 100%; margin: 0; padding: 0; border: 0; background: white; }
   body.print-cmdi-document .printable-toolbar { display: none !important; }
   body.print-cmdi-document .printable-details { margin: 0 1.4cm .5cm; border: 0; }
   body.print-cmdi-document .printable-details dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }

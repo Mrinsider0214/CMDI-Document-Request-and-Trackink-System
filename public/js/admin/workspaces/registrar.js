@@ -355,13 +355,11 @@ function printDocument(container) {
   };
   const scrollX = window.scrollX;
   const scrollY = window.scrollY;
-  window.addEventListener('afterprint', () => {
-    cleanup();
-    window.scrollTo(scrollX, scrollY);
-  }, { once: true });
+  window.addEventListener('afterprint', cleanup, { once: true });
   window.print();
-  // Print dialogs and some browser print previews restore the document at the top.
-  window.scrollTo(scrollX, scrollY);
+  // Browsers can alter scroll while opening/closing print preview. Restore only
+  // after the print lifecycle, without moving the page before the dialog opens.
+  window.setTimeout(() => window.scrollTo(scrollX, scrollY), 0);
   // Some browsers do not emit afterprint (for example when printing is canceled).
   window.setTimeout(cleanup, 30000);
 }
@@ -395,14 +393,16 @@ async function releaseDocument(container, button, event) {
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code, claim_mode: mode } });
-    if (request?.workflow_stage !== 'RELEASED' || !request.released_at || !issuedAt) {
+    if (request?.workflow_stage !== 'RELEASED' || request?.status !== 'RELEASED' || !request.released_at || !issuedAt) {
       throw new Error('The release service did not confirm RELEASED status and a release timestamp.');
     }
     setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || button.dataset.code;
     container.dataset.registrarView = 'claims';
     // Refresh the queue so the request moves from Ready for Claim to Recently Released.
+    const scrollX = window.scrollX, scrollY = window.scrollY;
     const refreshed = await load(container, container.dataset.activeFilter || 'ALL');
+    requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
     if (!refreshed) {
       const message = container.querySelector('[data-claim-message]');
       if (message) message.textContent = 'Release was saved, but the counter could not refresh. Reload the workspace to update the lists.';

@@ -727,7 +727,7 @@ function claimSummary(state, request) {
   return { id: request.id, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id,
     program_level: student?.program_level, strand_or_course: student?.strand_or_course,
     document_name: document?.name, tracking_code: request.tracking_code, claim_code: request.claim_code,
-    workflow_stage: request.workflow_stage, payment_verified: request.payment_verified,
+    workflow_stage: request.workflow_stage, status: request.status || request.workflow_stage, payment_verified: request.payment_verified,
     payment_status: request.payment_status, release_window: request.release_window,
     auth_letter_ref: request.auth_letter_ref || null, rep_id_ref: request.rep_id_ref || null,
     student_id_ref: request.student_id_ref || null,
@@ -755,6 +755,7 @@ async function releaseClaim(state, actor, rawCode, claimMode = 'personal') {
   const request = state.requests.find((item) => item.id === result.request.id);
   const issuedAt = new Date().toISOString();
   request.workflow_stage = 'RELEASED';
+  request.status = 'RELEASED';
   request.released_at = issuedAt;
   request.claim_used = true;
   request.claim_mode = claimMode === 'representative' ? 'representative' : 'personal';
