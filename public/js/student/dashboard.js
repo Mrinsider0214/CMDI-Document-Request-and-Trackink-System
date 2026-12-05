@@ -32,8 +32,9 @@ function money(value) {
 }
 
 function statusClass(request) {
-  if (['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '))) return 'status-ready';
-  if (request.workflow_stage === 'RELEASED') return 'status-ready';
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage)) return 'status-ready';
+  if (stage === 'RELEASED') return 'status-ready';
   if (request.clearance_hold) return 'status-hold';
   if (request.queued_for_next_day && !request.clearance_complete) return 'status-queued';
   return 'status-pending';
@@ -49,9 +50,10 @@ function renderStepper(currentStage) {
 }
 
 function renderRequestProgress(request) {
-  const stageIndex = REQUEST_STAGES.findIndex(([stage]) => stage === request.workflow_stage);
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  const stageIndex = REQUEST_STAGES.findIndex(([item]) => item === stage);
   const position = Math.max(0, Math.min(3, stageIndex < 0 ? 0 : stageIndex > 3 ? 3 : stageIndex));
-  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', request.workflow_stage === 'RELEASED' ? '4. Document Released' : '4. Ready for Pickup'];
+  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', stage === 'RELEASED' ? '4. Document Released' : '4. Ready for Pickup'];
   return '<ol class="stepper request-progress" aria-label="Four-stage request progress">' + labels.map((label, index) =>
     '<li class="stepper-step ' + (index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
 }
@@ -150,8 +152,9 @@ export function renderDashboard(data) {
     list.innerHTML = '<div class="empty-state"><strong>No requests yet.</strong><br>Start a document request to see its progress here.</div>';
   } else {
     list.innerHTML = requests.map((request) => {
-      const ready = ['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '));
-      const status = request.workflow_stage === 'RELEASED' ? 'RELEASED' : ready ? 'READY FOR CLAIM' : request.clearance_hold ? 'HOLD' : request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day && !request.clearance_complete ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
+      const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+      const ready = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage);
+      const status = stage === 'RELEASED' ? 'RELEASED' : ready ? 'READY FOR CLAIM' : request.clearance_hold ? 'HOLD' : request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day && !request.clearance_complete ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
       const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">Present this pass and a valid ID at the Registrar’s Claims &amp; Release Counter.</p></div></section>' : '';
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +

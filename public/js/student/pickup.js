@@ -12,8 +12,9 @@ function money(value) {
 }
 
 function statusFor(request) {
-  if (request.workflow_stage === 'RELEASED') return 'RELEASED';
-  if (['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '))) return 'READY FOR CLAIM';
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  if (stage === 'RELEASED') return 'RELEASED';
+  if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage)) return 'READY FOR CLAIM';
   if (request.clearance_hold) return 'HOLD';
   return request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
 }
@@ -57,7 +58,7 @@ function renderCard(request) {
       element('p', 'card-description', 'Present this pass and a valid ID at the Registrar’s Claims & Release Counter.'));
     pass.append(qr, details);
     card.append(pass);
-  } else if (request.workflow_stage === 'RELEASED') {
+  } else if (status === 'RELEASED') {
     card.append(element('p', 'pickup-status-banner', 'RELEASED · This document was released' + (request.released_at ? ' on ' + new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(request.released_at)) : '') + '.'));
   } else {
     card.append(element('p', 'pickup-status-banner', status === 'HOLD' ? 'One or more signatories have an active hold or pending clearance.' : 'Your document is in the Registrar queue. The pickup pass will appear here when marked Ready for Claim.'));
@@ -104,7 +105,7 @@ function bindList(list) {
 export function renderPickup(requests = []) {
   const state = document.getElementById('pickup-state');
   const list = document.getElementById('pickup-list');
-  const current = requests.find((request) => request.workflow_stage !== 'RELEASED') || requests[0];
+  const current = requests.find((request) => String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_') !== 'RELEASED') || requests[0];
   list.replaceChildren();
   if (!current) {
     state.className = 'empty-state';

@@ -170,29 +170,18 @@ function render(container, data, activeFilter = 'ALL') {
       if (quickReprint) { await reprintDocument(container, quickReprint); return; }
       const quickClaim = event.target.closest('[data-quick-claim]');
       if (quickClaim) { const input = container.querySelector('[data-claim-input]'); input.value = quickClaim.dataset.quickClaim; activateRegistrarView(container, 'claims'); container.querySelector('[data-claim-form]').requestSubmit(); return; }
-      const counterRelease = event.target.closest('[data-release-counter]');
-      if (counterRelease) {
-        counterRelease.disabled = true;
-        try {
-          await apiRequest('/staff/claims/release', { method: 'POST', body: { code: counterRelease.dataset.code, claim_mode: 'personal' } });
-          setNotice(container, 'Document marked RELEASED and moved to Recently Released.', 'success');
-          await load(container, container.dataset.activeFilter || 'ALL');
-          activateRegistrarView(container, 'claims');
-        } catch (error) {
-          setNotice(container, error.message || 'The document could not be released.', 'error');
-          counterRelease.disabled = false;
-        }
-        return;
-      }
       const printButton = event.target.closest('[data-print-document]');
       if (printButton) { event.preventDefault(); printDocument(container); return; }
-      const releaseAction = event.target.closest('[data-release-document]');
-      if (releaseAction) { event.preventDefault(); await releaseDocument(container, releaseAction, false, event); return; }
       const printReleaseAction = event.target.closest('[data-print-release]');
-      if (printReleaseAction) { event.preventDefault(); await releaseDocument(container, printReleaseAction, true, event); return; }
+      if (printReleaseAction) { event.preventDefault(); await releaseDocument(container, printReleaseAction, event); return; }
       const reprintAction = event.target.closest('[data-reprint-document]');
       if (reprintAction) { await reprintDocument(container, reprintAction); return; }
       if (event.target.closest('[data-camera-scan]')) { startCameraScan(container); return; }
+      const releasedRow = event.target.closest('[data-released-request]');
+      if (releasedRow && !event.target.closest('button')) {
+        await reprintDocument(container, { dataset: { code: releasedRow.dataset.releasedCode } });
+        return;
+      }
       const filterButton = event.target.closest('[data-registrar-filter]');
       if (filterButton) {
         container.dataset.activeFilter = filterButton.dataset.registrarFilter;
@@ -230,6 +219,12 @@ function render(container, data, activeFilter = 'ALL') {
         if (currentAction) currentAction.disabled = false;
       }
     });
+    container.addEventListener('keydown', async (event) => {
+      const row = event.target.closest('[data-released-request]');
+      if (!row || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      await reprintDocument(container, { dataset: { code: row.dataset.releasedCode } });
+    });
   } else {
     container.dataset.activeFilter = activeFilter;
   }
@@ -264,7 +259,7 @@ function buildRegistrarViews(container, data) {
 }
 
 function quickTransactionList(ready, released) {
-  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr' + (!releasedMode ? ' data-ready-request="' + escapeHtml(request.id) + '" data-ready-tracking="' + escapeHtml(request.tracking_code) + '"' : '') + '><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + escapeHtml(request.claim_number || request.claim_code || 'No claim code') + '</strong><br>' + (request.qr_code ? '<img class="pickup-qr-image" width="80" height="80" src="' + escapeHtml(request.qr_code) + '" alt="QR for claim ' + escapeHtml(request.claim_number || request.claim_code) + '"><br>' : '') + '<span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(formatDate(releasedMode ? request.released_at : (request.ready_for_claim_at || request.claim_issued_at || request.created_at))) + '</td><td>' + (releasedMode ? '<button class="button button-secondary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_code || request.tracking_code) + '">Reprint</button>' : '<button class="button button-primary button-small" type="button" data-release-counter data-code="' + escapeHtml(request.claim_number || request.claim_code || request.tracking_code) + '">Mark Released</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
+  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr' + (releasedMode ? ' data-released-request data-released-code="' + escapeHtml(request.claim_code || request.tracking_code) + '" tabindex="0" role="button"' : ' data-ready-request="' + escapeHtml(request.id) + '" data-ready-tracking="' + escapeHtml(request.tracking_code) + '"') + '><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + escapeHtml(request.claim_number || request.claim_code || 'No claim code') + '</strong><br>' + (request.qr_code ? '<img class="pickup-qr-image" width="80" height="80" src="' + escapeHtml(request.qr_code) + '" alt="QR for claim ' + escapeHtml(request.claim_number || request.claim_code) + '"><br>' : '') + '<span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(formatDate(releasedMode ? request.released_at : (request.ready_for_claim_at || request.claim_issued_at || request.created_at))) + '</td><td>' + (releasedMode ? '<button class="button button-secondary button-small" type="button" data-quick-reprint data-code="' + escapeHtml(request.claim_code || request.tracking_code) + '">Reprint</button>' : '<button class="button button-primary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_number || request.claim_code || request.tracking_code) + '">Verify Claim</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
   return '<section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Ready for Claim</h2><p class="panel-description">Claim Number and QR Code are ready for verification and release.</p></div><span class="role-pill">' + ready.length + ' waiting</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / QR / Tracking</th><th>Ready since</th><th>Action</th></tr></thead><tbody>' + rows(ready) + '</tbody></table></div></section><section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Recently Released</h2><p class="panel-description">Released transactions remain available for authorized reprints.</p></div><span class="role-pill">' + released.length + ' recent</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim Number</th><th>Released</th><th>Action</th></tr></thead><tbody>' + rows(released, true) + '</tbody></table></div></section>';
 }
 
@@ -319,7 +314,7 @@ function bindClaimPanel(container) {
         return;
       }
       result.innerHTML = claimantSummary(request) + (data.eligible
-        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset><p data-release-validation class="form-message" role="alert" aria-live="assertive"></p>' + documentPreview(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-primary" type="button" data-release-document data-code="' + escapeHtml(request.claim_code) + '">Confirm &amp; Mark Released</button><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
+        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset><p data-release-validation class="form-message" role="alert" aria-live="assertive"></p>' + documentPreview(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
         : '<div class="callout callout-danger">' + data.blockers.map(escapeHtml).join('<br>') + '</div>');
       message.textContent = data.eligible ? 'Claim verified. Confirm claimant mode and release.' : 'Release blocked until all checks pass.';
     } catch (error) { message.textContent = error.message || 'Claim verification failed.'; }
@@ -365,7 +360,7 @@ function printDocument(container) {
   window.setTimeout(cleanup, 30000);
 }
 
-async function releaseDocument(container, button, printFirst = false, event) {
+async function releaseDocument(container, button, event) {
   event?.preventDefault();
   const mode = container.querySelector('input[name="claim-mode"]:checked')?.value;
   const validation = container.querySelector('[data-release-validation]');
@@ -380,6 +375,10 @@ async function releaseDocument(container, button, printFirst = false, event) {
     return;
   }
   if (validation) validation.textContent = '';
+  // Print inside the original click gesture before the asynchronous release save.
+  const existingPreview = container.querySelector('[data-claim-result] [data-official-document]');
+  if (existingPreview) existingPreview.outerHTML = documentPreview(claim, new Date().toISOString(), mode);
+  printDocument(container);
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code, claim_mode: mode } });
@@ -389,7 +388,6 @@ async function releaseDocument(container, button, printFirst = false, event) {
     setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || button.dataset.code;
     container.dataset.registrarView = 'claims';
-    if (printFirst) printDocument(container);
     // Refresh the queue so the request moves from Ready for Claim to Recently Released.
     const refreshed = await load(container, container.dataset.activeFilter || 'ALL');
     if (!refreshed) {
@@ -423,9 +421,12 @@ async function reprintDocument(container, button) {
 
 async function load(container, filter) {
   try {
+    const claimNumber = container.dataset.claimNumber || container.querySelector('[data-claim-input]')?.value || '';
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Registrar') throw new Error('This queue is not assigned to the signed-in role.');
     render(container, data, filter || 'ALL');
+    const claimInput = container.querySelector('[data-claim-input]');
+    if (claimInput && claimNumber) claimInput.value = claimNumber;
     return true;
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Registrar queue could not be loaded.') + '</div></div>';
