@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { renderClearanceCards } from './clearance.js';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
@@ -131,7 +132,8 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     const selected = currentDocument();
     const description = documentObject('prerequisite-message');
     const list = documentObject('prerequisite-blockers');
-    list.replaceChildren();
+    list.className = 'status-list clearance-list';
+    list.innerHTML = renderClearanceCards(clearances());
     if (!selected) {
       description.textContent = 'Choose a document to check whether clearance is required.';
       return blockersFor(null);
@@ -142,24 +144,6 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       return [];
     }
     description.textContent = 'This document requires all seven signatories to be CLEARED before you can continue.';
-    for (const blocker of blockers) {
-      const item = document.createElement('li');
-      item.className = 'clearance-item';
-      const statusValue = String(blocker.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ');
-      const role = document.createElement('strong');
-      role.textContent = blocker.role;
-      const status = document.createElement('span');
-      status.className = 'status-badge ' + (statusValue === 'HOLD' || statusValue === 'ON HOLD' ? 'status-hold' : 'status-pending');
-      status.textContent = statusValue;
-      item.append(role, status);
-      if (blocker.remarks) {
-        const remarks = document.createElement('p');
-        remarks.className = 'clearance-remarks';
-        remarks.textContent = blocker.remarks;
-        item.append(remarks);
-      }
-      list.append(item);
-    }
     return blockers;
   }
 
@@ -386,5 +370,9 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   }
 
   if (!getActiveRequest?.()) showStep(1);
-  return { goToPayment, resumeActiveRequest };
+  return {
+    goToPayment,
+    resumeActiveRequest,
+    refreshClearances() { if (activeStep === 2) renderPrerequisite(); },
+  };
 }

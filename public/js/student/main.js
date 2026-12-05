@@ -17,12 +17,12 @@ let refreshTimer = null;
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
     const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-    return !['RELEASED', 'CANCELLED'].includes(status);
+    return !['READY_FOR_PICKUP', 'RELEASED'].includes(status);
   }) || null;
 }
 
 function updateRequestEntryVisibility() {
-  const hasActiveRequest = Boolean(activeStudentRequest());
+  const hasActiveRequest = Number(snapshot?.kpis?.activeRequests ?? (activeStudentRequest() ? 1 : 0)) > 0;
   document.getElementById('tab-request')?.classList.toggle('hidden', hasActiveRequest);
   document.querySelectorAll('[data-open-tab="request"]').forEach((button) => {
     button.classList.toggle('hidden', hasActiveRequest);
@@ -91,7 +91,10 @@ function applySnapshot(data) {
   renderDashboard(data);
   renderClearance(data.clearances || []);
   renderPickup(data.requests || []);
-  wizardPromise?.then((wizard) => wizard?.resumeActiveRequest(activeStudentRequest()));
+  wizardPromise?.then((wizard) => {
+    wizard?.refreshClearances();
+    wizard?.resumeActiveRequest(activeStudentRequest());
+  });
 }
 
 async function refreshDashboard() {
