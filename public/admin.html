@@ -63,12 +63,12 @@
   </div>
 
   <dialog id="hold-dialog" class="modal-card" aria-labelledby="hold-title">
-    <form method="dialog" id="hold-form">
-      <div class="modal-header"><div><h2 id="hold-title">Place clearance on hold</h2><p id="hold-student" class="panel-description"></p></div><button class="button button-secondary button-small" value="cancel" aria-label="Close hold dialog">Close</button></div>
+    <form id="hold-form" novalidate>
+      <div class="modal-header"><div><h2 id="hold-title">Place clearance on hold</h2><p id="hold-student" class="panel-description"></p></div><button class="button button-secondary button-small" type="button" data-dismiss-hold aria-label="Close hold dialog">Close</button></div>
       <div class="form-field"><label for="hold-template">Deficiency template</label><select id="hold-template"><option value="">Choose a template or write your own</option></select></div>
       <div class="form-field hold-remarks-field"><label for="hold-remarks">Itemized deficiency remarks</label><textarea id="hold-remarks" rows="4" maxlength="1000" required></textarea></div>
       <p id="hold-message" class="form-message" aria-live="polite"></p>
-      <div class="modal-actions"><button class="button button-secondary" value="cancel">Cancel</button><button id="confirm-hold" class="button button-danger" value="default" type="button">Place Hold</button></div>
+      <div class="modal-actions"><button class="button button-secondary" type="button" data-dismiss-hold>Cancel</button><button id="confirm-hold" class="button button-danger" type="button">Place Hold</button></div>
     </form>
   </dialog>
   <dialog id="proof-dialog" class="modal-card" aria-labelledby="proof-title"><div class="modal-header"><h2 id="proof-title">Proof of Payment</h2><button id="close-proof" class="button button-secondary button-small" type="button">Close</button></div><div id="proof-content"></div></dialog>

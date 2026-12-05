@@ -59,11 +59,27 @@ export function clearanceTable(records = []) {
 
 let activeClearanceContext = null;
 
+function resetHoldDialog(dialog) {
+  dialog.querySelector('#hold-template').selectedIndex = 0;
+  dialog.querySelector('#hold-remarks').value = '';
+  dialog.querySelector('#hold-message').textContent = '';
+  dialog.querySelector('#hold-student').textContent = '';
+  dialog.querySelector('#confirm-hold').disabled = false;
+  delete dialog.dataset.clearanceId;
+}
+
 function bindHoldDialog() {
   const dialog = document.getElementById('hold-dialog');
   const confirm = document.getElementById('confirm-hold');
   if (!dialog || dialog.dataset.bound) return;
   dialog.dataset.bound = 'true';
+  dialog.querySelectorAll('[data-dismiss-hold]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      dialog.close();
+    });
+  });
+  dialog.addEventListener('close', () => resetHoldDialog(dialog));
   dialog.querySelector('#hold-template').addEventListener('change', (event) => {
     const remarks = dialog.querySelector('#hold-remarks');
     if (event.target.value && !remarks.value.trim()) remarks.value = event.target.value;
@@ -143,6 +159,7 @@ export function bindClearanceActions(container, { templates = [], reload }) {
         dialog.querySelector('#hold-student').textContent = actionButton.dataset.studentName || '';
         dialog.querySelector('#hold-remarks').value = '';
         dialog.querySelector('#hold-message').textContent = '';
+        confirm.disabled = false;
         dialog.dataset.clearanceId = actionButton.dataset.clearanceId;
         dialog.showModal();
         return;

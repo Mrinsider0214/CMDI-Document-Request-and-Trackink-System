@@ -84,7 +84,10 @@ function bindProofDialog() {
   const dialog = document.getElementById('proof-dialog');
   if (dialog.dataset.bound) return;
   dialog.dataset.bound = 'true';
-  document.getElementById('close-proof').addEventListener('click', () => dialog.close());
+  document.getElementById('close-proof').addEventListener('click', (event) => {
+    event.preventDefault();
+    dialog.close();
+  });
   dialog.addEventListener('close', () => {
     if (currentProofUrl) URL.revokeObjectURL(currentProofUrl);
     currentProofUrl = null;
@@ -95,10 +98,12 @@ function bindProofDialog() {
 async function openProof(requestId) {
   const dialog = document.getElementById('proof-dialog');
   const content = document.getElementById('proof-content');
+  content.replaceChildren();
   content.textContent = 'Loading proof of payment…';
   dialog.showModal();
   try {
     const blob = await apiRequest('/staff/requests/' + encodeURIComponent(requestId) + '/files/payment_proof', { responseType: 'blob' });
+    if (!dialog.open) return;
     if (currentProofUrl) URL.revokeObjectURL(currentProofUrl);
     currentProofUrl = URL.createObjectURL(blob);
     content.replaceChildren();
@@ -117,7 +122,7 @@ async function openProof(requestId) {
       content.append(image);
     }
   } catch (error) {
-    content.textContent = error.message || 'The proof of payment could not be loaded.';
+    if (dialog.open) content.textContent = error.message || 'The proof of payment could not be loaded.';
   }
 }
 
