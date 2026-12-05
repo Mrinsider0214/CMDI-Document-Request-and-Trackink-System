@@ -14,6 +14,21 @@ let wizardPromise = null;
 let activeTab = 'overview';
 let refreshTimer = null;
 
+function activeStudentRequest() {
+  return (snapshot?.requests || []).find((request) => {
+    const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+    return !['RELEASED', 'CANCELLED'].includes(status);
+  }) || null;
+}
+
+function updateRequestEntryVisibility() {
+  const hasActiveRequest = Boolean(activeStudentRequest());
+  document.getElementById('tab-request')?.classList.toggle('hidden', hasActiveRequest);
+  document.querySelectorAll('[data-open-tab="request"]').forEach((button) => {
+    button.classList.toggle('hidden', hasActiveRequest);
+  });
+}
+
 function switchTab(name, focusButton = false) {
   if (!['overview', 'clearance', 'request', 'pickup'].includes(name)) return;
   activeTab = name;
@@ -60,6 +75,7 @@ function ensureWizard() {
   if (wizardPromise) return wizardPromise;
   wizardPromise = initWizard({
     getClearances: () => snapshot?.clearances || [],
+    getActiveRequest: activeStudentRequest,
     onRequestCreated: async () => { await refreshDashboard().catch(() => {}); },
   }).catch((error) => {
     const state = document.getElementById('wizard-state');
@@ -71,9 +87,11 @@ function ensureWizard() {
 
 function applySnapshot(data) {
   snapshot = data;
+  updateRequestEntryVisibility();
   renderDashboard(data);
   renderClearance(data.clearances || []);
   renderPickup(data.requests || []);
+  wizardPromise?.then((wizard) => wizard?.resumeActiveRequest(activeStudentRequest()));
 }
 
 async function refreshDashboard() {

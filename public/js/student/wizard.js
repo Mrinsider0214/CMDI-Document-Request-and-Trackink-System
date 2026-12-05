@@ -39,7 +39,7 @@ function validateFile(input, label) {
   return '';
 }
 
-export async function initWizard({ getClearances, onRequestCreated }) {
+export async function initWizard({ getClearances, getActiveRequest, onRequestCreated }) {
   const state = document.getElementById('wizard-state');
   const form = document.getElementById('request-form');
   const select = document.getElementById('document-id');
@@ -55,6 +55,7 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   let activeStep = 1;
   let submitted = false;
   let clearanceToastTimer;
+  let resumedRequestId = null;
 
   const setMessage = (text, isError = true) => {
     message.textContent = text || '';
@@ -206,6 +207,25 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     if (index === 3) renderFeeSummary();
   }
 
+  function resumeActiveRequest(request) {
+    if (!request || !catalog.length) return;
+    const isNewRequest = String(request.id ?? request.tracking_code ?? '') !== resumedRequestId;
+    resumedRequestId = String(request.id ?? request.tracking_code ?? '');
+    const documentId = String(request.document_id ?? '');
+    if ([...select.options].some((option) => option.value === documentId)) select.value = documentId;
+    quantity.value = String(request.quantity || 1);
+    documentObject('request-purpose').value = request.purpose || '';
+    renderEstimate();
+    form.classList.remove('hidden');
+    state.className = 'loading-state hidden';
+    submitted = false;
+    const readyForClaim = request.payment_verified === true
+      || ['VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase())
+      || ['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '));
+    if (readyForClaim) showStep(4);
+    else if (isNewRequest) showStep(2);
+  }
+
   function validateRepresentative() {
     const mode = form.querySelector('[name="claiming_mode"]:checked')?.value;
     if (mode !== 'REPRESENTATIVE') return '';
@@ -256,6 +276,7 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     state.classList.add('hidden');
     form.classList.remove('hidden');
     renderEstimate();
+    resumeActiveRequest(getActiveRequest?.());
   } catch (error) {
     state.className = 'error-state';
     state.textContent = error.message || 'The document catalog could not be loaded.';
@@ -364,6 +385,6 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     return true;
   }
 
-  showStep(1);
-  return { goToPayment };
+  if (!getActiveRequest?.()) showStep(1);
+  return { goToPayment, resumeActiveRequest };
 }
