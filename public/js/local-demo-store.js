@@ -729,6 +729,8 @@ function claimSummary(state, request) {
     document_name: document?.name, tracking_code: request.tracking_code, claim_code: request.claim_code,
     workflow_stage: request.workflow_stage, payment_verified: request.payment_verified,
     payment_status: request.payment_status, release_window: request.release_window,
+    auth_letter_ref: request.auth_letter_ref || null, rep_id_ref: request.rep_id_ref || null,
+    student_id_ref: request.student_id_ref || null,
     purpose: request.purpose || '', claim_mode: request.claim_mode || null,
     released_by: request.released_by || null, released_by_name: state.users.find((entry) => entry.id === request.released_by)?.full_name || null,
     claim_used: Boolean(request.claim_used), released_at: request.released_at || null,
@@ -747,7 +749,7 @@ function verifyClaim(state, actor, rawCode) {
   return { request: summary, eligible: blockers.length === 0, blockers };
 }
 
-function releaseClaim(state, actor, rawCode, claimMode = 'personal') {
+async function releaseClaim(state, actor, rawCode, claimMode = 'personal') {
   const result = verifyClaim(state, actor, rawCode);
   if (!result.eligible) throw new LocalRuleError(result.blockers.join(' '), 422, 'CLAIM_RELEASE_BLOCKED', result.blockers);
   const request = state.requests.find((item) => item.id === result.request.id);
@@ -760,6 +762,7 @@ function releaseClaim(state, actor, rawCode, claimMode = 'personal') {
   request.updated_at = issuedAt;
   addAudit(state, actor, 'DOCUMENT_RELEASED', 'document_request', request.id, { claimCode: request.claim_code, trackingCode: request.tracking_code, claimMode: request.claim_mode, releasedAt: issuedAt });
   writeStore(state);
+  await writeQueue;
   return { request: claimSummary(state, request), issuedAt };
 }
 

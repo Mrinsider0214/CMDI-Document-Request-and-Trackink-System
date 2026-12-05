@@ -176,11 +176,11 @@ function render(container, data, activeFilter = 'ALL') {
         return;
       }
       const printButton = event.target.closest('[data-print-document]');
-      if (printButton) { printDocument(container); return; }
+      if (printButton) { event.preventDefault(); printDocument(container); return; }
       const releaseAction = event.target.closest('[data-release-document]');
-      if (releaseAction) { await releaseDocument(container, releaseAction, false); return; }
+      if (releaseAction) { event.preventDefault(); await releaseDocument(container, releaseAction, false, event); return; }
       const printReleaseAction = event.target.closest('[data-print-release]');
-      if (printReleaseAction) { await releaseDocument(container, printReleaseAction, true); return; }
+      if (printReleaseAction) { event.preventDefault(); await releaseDocument(container, printReleaseAction, true, event); return; }
       const reprintAction = event.target.closest('[data-reprint-document]');
       if (reprintAction) { await reprintDocument(container, reprintAction); return; }
       if (event.target.closest('[data-camera-scan]')) { startCameraScan(container); return; }
@@ -302,13 +302,15 @@ function bindClaimPanel(container) {
     try {
       const data = await apiRequest('/staff/claims/verify', { method: 'POST', body: { code: input.value } });
       const request = data.request;
+      container.dataset.verifiedClaim = JSON.stringify(request);
+      container.dataset.claimNumber = request.claim_code || request.claim_number || input.value.trim();
       if (request.workflow_stage === 'RELEASED') {
         result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Already released ' + escapeHtml(formatDate(request.released_at)) + ' by ' + escapeHtml(request.released_by_name || 'Registrar') + ' · Claimed ' + escapeHtml(request.claim_mode === 'representative' ? 'via Representative' : 'Personally') + '</div>' + documentPreview(request, request.released_at, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
         message.textContent = 'This transaction is already released. Reprint is available for printer issues.';
         return;
       }
       result.innerHTML = claimantSummary(request) + (data.eligible
-        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset>' + documentPreview(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-primary" type="button" data-release-document data-code="' + escapeHtml(request.claim_code) + '">Confirm &amp; Mark Released</button><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
+        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset><p data-release-validation class="form-message" role="alert" aria-live="assertive"></p>' + documentPreview(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-primary" type="button" data-release-document data-code="' + escapeHtml(request.claim_code) + '">Confirm &amp; Mark Released</button><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
         : '<div class="callout callout-danger">' + data.blockers.map(escapeHtml).join('<br>') + '</div>');
       message.textContent = data.eligible ? 'Claim verified. Confirm claimant mode and release.' : 'Release blocked until all checks pass.';
     } catch (error) { message.textContent = error.message || 'Claim verification failed.'; }
@@ -334,21 +336,42 @@ function documentPreview(request, issueDate, claimMode) {
   return '<article class="official-document" data-official-document><header class="official-header"><strong>CARD-MRI DEVELOPMENT INSTITUTE, INC. (CMDI)</strong><span>Purok 5, Brgy. Tranca, Bay, Laguna</span><span>Office of the College Registrar</span></header><h2>' + escapeHtml(request.document_name) + '</h2><div class="official-body">' + body + '</div><div class="registrar-signatory"><strong>REGISTRAR</strong><span>College Registrar</span><span>CARD-MRI Development Institute, Inc.</span></div><footer class="document-verification"><span>Tracking Code: ' + escapeHtml(request.tracking_code) + '</span><span>Claim Number: ' + escapeHtml(request.claim_code) + '</span><span>Issue Date: ' + escapeHtml(formatDate(issueDate)) + '</span><span>Claimant Mode: ' + escapeHtml(claimMode === 'representative' ? 'Representative' : 'Personal') + '</span></footer></article>';
 }
 
-function printDocument() {
+function printDocument(container) {
+  const request = JSON.parse(container?.dataset.verifiedClaim || 'null');
+  if (!request || !container.querySelector('[data-official-document]')) {
+    const message = container?.querySelector('[data-claim-message]');
+    if (message) message.textContent = 'Verify a claim before printing its document.';
+    return;
+  }
   document.body.classList.add('print-cmdi-document');
   window.print();
   window.setTimeout(() => document.body.classList.remove('print-cmdi-document'), 500);
 }
 
-async function releaseDocument(container, button, printFirst = false) {
+async function releaseDocument(container, button, printFirst = false, event) {
+  event?.preventDefault();
+  const mode = container.querySelector('input[name="claim-mode"]:checked')?.value;
+  const validation = container.querySelector('[data-release-validation]');
+  if (!mode) { if (validation) validation.textContent = 'Choose whether the document was claimed personally or by an authorized representative.'; return; }
+  const claim = JSON.parse(container.dataset.verifiedClaim || 'null');
+  if (!claim || String(claim.claim_code || '') !== String(button.dataset.code || '')) {
+    if (validation) validation.textContent = 'Verify this claim again before releasing the document.';
+    return;
+  }
+  if (mode === 'representative' && !(claim.auth_letter_ref && claim.rep_id_ref && claim.student_id_ref)) {
+    if (validation) validation.textContent = 'Representative release requires the authorization letter, representative ID, and student ID on the request.';
+    return;
+  }
+  if (validation) validation.textContent = '';
   button.disabled = true;
   try {
-    const mode = container.querySelector('input[name="claim-mode"]:checked')?.value || 'personal';
     const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code, claim_mode: mode } });
     const result = container.querySelector('[data-claim-result]');
     result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
     container.querySelector('[data-claim-message]').textContent = 'Request marked RELEASED and recorded in the audit log.';
-    if (printFirst) printDocument();
+    container.dataset.verifiedClaim = JSON.stringify(request);
+    container.dataset.claimNumber = request.claim_code || button.dataset.code;
+    if (printFirst) printDocument(container);
     await load(container, container.dataset.activeFilter || 'ALL');
     activateRegistrarView(container, 'claims');
     const refreshedResult = container.querySelector('[data-claim-result]');
@@ -361,9 +384,11 @@ async function reprintDocument(container, button) {
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/reprint', { method: 'POST', body: { code: button.dataset.code || button.dataset.quickReprint } });
+    container.dataset.verifiedClaim = JSON.stringify(request);
+    container.dataset.claimNumber = request.claim_code || '';
     const result = container.querySelector('[data-claim-result]');
     result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Released ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(request.claim_mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
-    printDocument();
+    printDocument(container);
   } catch (error) { container.querySelector('[data-claim-message]').textContent = error.message || 'Could not reprint document.'; button.disabled = false; }
 }
 

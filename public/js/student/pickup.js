@@ -58,7 +58,7 @@ function renderCard(request) {
     pass.append(qr, details);
     card.append(pass);
   } else if (request.workflow_stage === 'RELEASED') {
-    card.append(element('p', 'pickup-status-banner', 'This document has been released.'));
+    card.append(element('p', 'pickup-status-banner', 'RELEASED · This document was released' + (request.released_at ? ' on ' + new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(request.released_at)) : '') + '.'));
   } else {
     card.append(element('p', 'pickup-status-banner', status === 'HOLD' ? 'One or more signatories have an active hold or pending clearance.' : 'Your document is in the Registrar queue. The pickup pass will appear here when marked Ready for Claim.'));
   }

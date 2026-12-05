@@ -15,7 +15,7 @@ const STAGES = [
 const REQUEST_STAGES = [
   ['SUBMITTED', 'Document Requested'], ['CLEARANCE_CHECK', 'Clearance Cleared'],
   ['PAYMENT_VERIFICATION', 'Payment & Processing'], ['PROCESSING', 'Payment & Processing'],
-  ['READY_FOR_PICKUP', 'Ready for Pickup'], ['RELEASED', 'Ready for Pickup'],
+  ['READY_FOR_PICKUP', 'Ready for Pickup'], ['RELEASED', 'Released'],
 ];
 
 function formatDate(value) {
@@ -51,7 +51,7 @@ function renderStepper(currentStage) {
 function renderRequestProgress(request) {
   const stageIndex = REQUEST_STAGES.findIndex(([stage]) => stage === request.workflow_stage);
   const position = Math.max(0, Math.min(3, stageIndex < 0 ? 0 : stageIndex > 3 ? 3 : stageIndex));
-  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', '4. Ready for Pickup'];
+  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', request.workflow_stage === 'RELEASED' ? '4. Document Released' : '4. Ready for Pickup'];
   return '<ol class="stepper request-progress" aria-label="Four-stage request progress">' + labels.map((label, index) =>
     '<li class="stepper-step ' + (index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
 }
