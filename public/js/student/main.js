@@ -26,9 +26,20 @@ function switchTab(name, focusButton = false) {
   document.querySelectorAll('.dashboard-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.id !== 'panel-' + name);
   });
-  if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || []);
+  if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || [], Boolean(snapshot.requests?.length));
   if (name === 'pickup' && snapshot) renderPickup(snapshot.requests || []);
   if (name === 'request') ensureWizard();
+}
+
+function navigateFromClearance() {
+  const hasSubmittedRequest = Boolean(snapshot?.requests?.length);
+  if (hasSubmittedRequest) {
+    switchTab('overview');
+    document.getElementById('request-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  switchTab('request');
+  document.getElementById('panel-request')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function wireTabs() {
@@ -66,7 +77,7 @@ function ensureWizard() {
 function applySnapshot(data) {
   snapshot = data;
   renderDashboard(data);
-  renderClearance(data.clearances || []);
+  renderClearance(data.clearances || [], Boolean(data.requests?.length));
   renderPickup(data.requests || []);
 }
 
@@ -110,7 +121,10 @@ function startLiveUpdates() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  initClearance();
+  initClearance({
+    getClearances: () => snapshot?.clearances || [],
+    onProceed: navigateFromClearance,
+  });
   wireTabs();
   setClearanceLoading();
   setPickupLoading();
