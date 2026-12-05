@@ -614,7 +614,10 @@ function clearanceAction(state, actor, id, status, remarks) {
 }
 
 function updateStaffRequest(state, actor, id, body) {
-  const request = state.requests.find((item) => item.id === Number(id));
+  const lookup = String(id ?? '').trim();
+  const request = state.requests.find((item) => String(item.id) === lookup
+    || String(item.request_id ?? item.requestId ?? '') === lookup
+    || String(item.tracking_code ?? item.trackingNumber ?? '').toUpperCase() === lookup.toUpperCase());
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   const doc = state.catalog.find((item) => item.id === request.document_id);
   const changes = [];
@@ -673,12 +676,12 @@ function updateStaffRequest(state, actor, id, body) {
         const records = userClearances(state, request.student_user_id);
         if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
         request.claim_code ||= request.claim_number || nextClaimCode(state);
-        request.claim_number = request.claim_code;
+        request.claim_number ||= request.claim_code;
         request.claim_used = false;
-        request.claim_issued_at = new Date().toISOString();
-        request.ready_for_claim_at = request.claim_issued_at;
-        request.qr_payload = JSON.stringify({ claim_number: request.claim_number, tracking_code: request.tracking_code });
-        request.qr_code = qrDataUrl(request.qr_payload);
+        request.claim_issued_at ||= new Date().toISOString();
+        request.ready_for_claim_at ||= request.claim_issued_at;
+        request.qr_payload ||= JSON.stringify({ claim_number: request.claim_number, tracking_code: request.tracking_code });
+        request.qr_code ||= qrDataUrl(request.qr_payload);
       }
       request.workflow_stage = markingReady ? 'READY_FOR_CLAIM' : body.workflow_stage;
       changes.push('workflow_stage');
@@ -954,7 +957,7 @@ function dispatch(portal, path, method, body, token) {
       writeStore(copy);
       return { updatedIds: own.map((record) => record.id), approvedIds: status === 'CLEARED' ? own.map((record) => record.id) : [], heldIds: status === 'HOLD' ? own.map((record) => record.id) : [], skippedIds };
     }
-    const staffRequest = /^\/staff\/requests\/(\d+)$/.exec(normalizedPath);
+    const staffRequest = /^\/staff\/requests\/([^/]+)$/.exec(normalizedPath);
     if (staffRequest && method === 'PATCH') return updateStaffRequest(state, user, staffRequest[1], body || {});
     const proof = /^\/staff\/requests\/(\d+)\/files\/payment_proof$/.exec(normalizedPath);
     if (proof && method === 'GET') {

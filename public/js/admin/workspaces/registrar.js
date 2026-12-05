@@ -136,19 +136,28 @@ function render(container, data, activeFilter = 'ALL') {
       const requestId = row.dataset.registrarRow;
       const action = event.target.closest('[data-advance-stage], [data-mark-ready-for-claim], [data-save-controls]');
       if (!action) return;
-      const releaseWindow = row.querySelector('[data-release-window]').value || null;
-      const urgentFlag = row.querySelector('[data-urgent-flag]').checked;
+      const isMarkReady = action.hasAttribute('data-mark-ready-for-claim');
+      const releaseWindow = row.querySelector('[data-release-window]')?.value || null;
+      const urgentFlag = Boolean(row.querySelector('[data-urgent-flag]')?.checked);
       const body = { release_window: releaseWindow, urgent_flag: urgentFlag };
       if (action.hasAttribute('data-advance-stage')) body.workflow_stage = action.dataset.advanceStage;
-      if (action.hasAttribute('data-mark-ready-for-claim')) body.workflow_stage = 'READY_FOR_CLAIM';
+      if (isMarkReady) body.workflow_stage = 'READY_FOR_CLAIM';
       action.disabled = true;
       try {
-        await apiRequest('/staff/requests/' + encodeURIComponent(requestId), { method: 'PATCH', body });
-        setNotice(container, action.hasAttribute('data-mark-ready-for-claim') ? 'Marked Ready for Claim — Claim Number & QR Code issued and moved to Claims & Release Counter.' : 'Request controls saved.', 'success');
+        const trackingCode = row.querySelector('td strong')?.textContent?.trim();
+        const lookupKey = requestId || trackingCode;
+        if (!lookupKey) throw new Error('Could not identify this request by ID or tracking number.');
+        await apiRequest('/staff/requests/' + encodeURIComponent(lookupKey), { method: 'PATCH', body });
         await load(container, container.dataset.activeFilter || 'ALL');
+        if (isMarkReady) activateRegistrarView(container, 'claims');
+        setNotice(container, isMarkReady
+          ? 'Marked Ready for Claim — Claim Number and QR Code issued and moved to Claims & Release Counter.'
+          : 'Request controls saved.', 'success');
       } catch (error) {
         setNotice(container, error.message || 'The request could not be updated.', 'error');
-        action.disabled = false;
+        const currentRow = [...container.querySelectorAll('[data-registrar-row]')].find((candidate) => candidate.dataset.registrarRow === requestId);
+        const currentAction = currentRow?.querySelector('[data-mark-ready-for-claim], [data-advance-stage], [data-save-controls]');
+        if (currentAction) currentAction.disabled = false;
       }
     });
   } else {
