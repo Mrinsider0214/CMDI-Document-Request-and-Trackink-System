@@ -2,7 +2,7 @@ import { apiRequest } from '../api.js';
 import { bindClearanceActions, clearanceTable, escapeHtml, formatDate, setNotice, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Registrar';
-export const subtitle = 'Approval queue and document claims counter.';
+export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
 
 const NEXT_STAGE = {
   SUBMITTED: 'CLEARANCE_CHECK',
@@ -16,7 +16,6 @@ const FILTERS = [
   ['PRE_CUTOFF', 'Pre-12:00 NN Cut-Off Batch'],
   ['PEAK_TOR', 'Peak-Season TOR · 16–60 Days'],
   ['URGENT', 'Urgent Flagged'],
-  ['FINAL_CLEARANCE', 'Final Clearance Sign-Off'],
 ];
 
 function localHourMinute(value) {
@@ -73,34 +72,27 @@ function renderFinalRows(records) {
 
 function render(container, data, activeFilter = 'ALL') {
   const requests = (data.queues?.processing || []).filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage));
-  const finalRecords = renderFinalRows(data.queues?.finalClearanceSignOff || []);
   const peakSeason = Number(data.queueSettings?.peak_season_tor || 0) === 1;
   const visibleRequests = requests.filter((request) => matchesFilter(request, activeFilter, peakSeason));
-  const finalMode = activeFilter === 'FINAL_CLEARANCE';
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><div class="table-toolbar" role="group" aria-label="Queue filters">' +
       FILTERS.map(([key, label]) => '<button type="button" class="button ' + (activeFilter === key ? 'button-primary' : 'button-secondary') + ' button-small" aria-pressed="' + (activeFilter === key) + '" data-registrar-filter="' + key + '">' + label + '</button>').join('') +
     '</div>' +
-    '<div class="panel-header"><div><h2 class="panel-title">' + (finalMode ? 'Final clearance sign-off' : 'Master SLA processing queue') + '</h2><p class="panel-description">' +
-      (finalMode ? 'The other six signatories must be cleared before the Registrar can sign off.' :
-        'Advance one workflow stage at a time. Pickup authorization requires verified payment and a release window.') +
-    '</p></div><span class="role-pill">' + (finalMode ? finalRecords.length : visibleRequests.length) + ' records</span></div>' +
-    (finalMode
-      ? '<div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible sign-offs</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Final Sign-Off</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(finalRecords) + '</tbody></table></div>'
-      : '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document / SLA</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>') +
+    '<div class="panel-header"><div><h2 class="panel-title">Document Processing</h2><p class="panel-description">Prepare documents, manage SLA and release windows, then issue the Claim Number and QR when ready for claim.</p></div><span class="role-pill">' + visibleRequests.length + ' records</span></div>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document / SLA</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>' +
     '<div class="panel-body"><div class="queue-summary"><strong>Peak-season TOR:</strong> ' + (peakSeason ? '16–60 working days' : 'off · 15 working days') +
     '<strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
 
   container.insertAdjacentHTML('beforeend', '<section class="panel" data-claim-panel><header class="panel-header"><div><h2 class="panel-title">Claims &amp; Release Counter</h2><p class="panel-description">Look up a ready claimant, verify their payment and clearances, prepare the document, then confirm release.</p></div></header><div class="panel-body"><form data-claim-form><label for="claim-code-input">Claim number or tracking / transaction code</label><div class="claim-verify-bar"><input id="claim-code-input" class="claim-search-input" data-claim-input autocomplete="off" placeholder="Type CLM-2026-0001 or CMDI-2026-000001"><button class="button button-primary" type="submit">Verify Claim</button><button class="button button-secondary" type="button" data-camera-scan>Scan with Camera</button></div></form><div data-camera-reader class="hidden"></div><p data-claim-message class="form-message" role="status" aria-live="polite"></p><div data-claim-result></div></div></section>');
+  const finalRecords = renderFinalRows(data.queues?.finalClearanceSignOff || []);
+  container.insertAdjacentHTML('beforeend', '<section class="panel" data-final-clearance-panel><header class="panel-header"><div><h2 class="panel-title">Final Clearance Sign-Off</h2><p class="panel-description">Review and clear student records after the other six signatories have signed off. Holds require itemized deficiency remarks.</p></div><span class="role-pill">' + finalRecords.length + ' records</span></header><div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible sign-offs</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Final Sign-Off</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(finalRecords) + '</tbody></table></div></section>');
   buildRegistrarViews(container, data);
   bindClaimPanel(container);
-  if (finalMode) {
-    bindClearanceActions(container, {
-      templates: ['Pending final Registrar requirement', 'Other deficiency — add details below'],
-      reload: () => load(container, activeFilter),
-    });
-  }
+  bindClearanceActions(container.querySelector('[data-final-clearance-panel]'), {
+    templates: ['Pending final Registrar requirement', 'Other deficiency — add details below'],
+    reload: () => load(container, container.dataset.activeFilter || 'ALL'),
+  });
   if (!container.dataset.registrarBound) {
     container.dataset.registrarBound = 'true';
     container.dataset.activeFilter = activeFilter;
@@ -153,19 +145,27 @@ function render(container, data, activeFilter = 'ALL') {
 function buildRegistrarViews(container, data) {
   const queuePanel = container.querySelector(':scope > .panel');
   const claimPanel = container.querySelector('[data-claim-panel]');
+  const finalPanel = container.querySelector('[data-final-clearance-panel]');
   const ready = data.queues?.readyForClaim || (data.queues?.processing || []).filter((request) => request.workflow_stage === 'READY_FOR_PICKUP');
   const released = data.queues?.recentlyReleased || (data.queues?.processing || []).filter((request) => request.workflow_stage === 'RELEASED').slice(0, 20);
   const layout = document.createElement('div'); layout.className = 'registrar-layout';
-  layout.innerHTML = '<aside class="registrar-sidebar" data-registrar-sidebar><button class="registrar-sidebar-toggle" type="button" data-sidebar-toggle aria-label="Collapse sidebar" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Registrar workspace"><button class="registrar-nav-item is-active" type="button" data-registrar-view="approval" title="Approval & Processing Queue"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Approval &amp; Processing Queue</span><span class="registrar-count">' + (data.queues?.processing || []).filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage)).length + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="claims" title="Claims & Release Counter"><span class="registrar-nav-icon" aria-hidden="true">▣</span><span class="sidebar-label">Claims &amp; Release Counter</span><span class="registrar-count">' + ready.length + '</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-view-panel="approval"></section><section class="registrar-view" data-view-panel="claims" hidden></section></div></div>';
+  const processingCount = (data.queues?.processing || []).filter((request) => !['READY_FOR_PICKUP', 'RELEASED'].includes(request.workflow_stage)).length;
+  const finalCount = (data.queues?.finalClearanceSignOff || []).length;
+  layout.innerHTML = '<aside class="registrar-sidebar" data-registrar-sidebar><button class="registrar-sidebar-toggle" type="button" data-sidebar-toggle aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Registrar workspace"><button class="registrar-nav-item" type="button" data-registrar-view="final" title="Final Clearance Sign-Off"><span class="registrar-nav-icon" aria-hidden="true">✓</span><span class="sidebar-label">Final Clearance Sign-Off</span><span class="registrar-count">' + finalCount + '</span></button><button class="registrar-nav-item is-active" type="button" data-registrar-view="processing" title="Document Processing"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Document Processing</span><span class="registrar-count">' + processingCount + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="claims" title="Claims & Release Counter"><span class="registrar-nav-icon" aria-hidden="true">▣</span><span class="sidebar-label">Claims &amp; Release Counter</span><span class="registrar-count">' + ready.length + '</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-view-panel="final"></section><section class="registrar-view" data-view-panel="processing" hidden></section><section class="registrar-view" data-view-panel="claims" hidden></section></div></div>';
   container.append(layout);
-  const views = layout.querySelectorAll('[data-view-panel]');
-  views[0].append(queuePanel); views[1].append(claimPanel);
-  views[1].insertAdjacentHTML('afterbegin', quickTransactionList(ready, released));
+  layout.querySelector('[data-view-panel="final"]').append(finalPanel);
+  layout.querySelector('[data-view-panel="processing"]').append(queuePanel);
+  const claimsView = layout.querySelector('[data-view-panel="claims"]');
+  claimsView.append(claimPanel);
+  claimsView.insertAdjacentHTML('afterbegin', quickTransactionList(ready, released));
   layout.querySelector('[data-sidebar-toggle]').addEventListener('click', () => {
     const collapsed = layout.classList.toggle('is-collapsed');
-    layout.querySelector('[data-sidebar-toggle]').setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    const toggle = layout.querySelector('[data-sidebar-toggle]');
+    toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   });
-  if (container.dataset.registrarView === 'claims') activateRegistrarView(container, 'claims');
+  activateRegistrarView(container, container.dataset.registrarView || 'processing');
 }
 
 function quickTransactionList(ready, released) {
@@ -174,6 +174,7 @@ function quickTransactionList(ready, released) {
 }
 
 function activateRegistrarView(container, name) {
+  if (!['final', 'processing', 'claims'].includes(name)) name = 'processing';
   container.dataset.registrarView = name;
   container.querySelectorAll('[data-view-panel]').forEach((view) => { view.hidden = view.dataset.viewPanel !== name; });
   container.querySelectorAll('[data-registrar-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.registrarView === name));
