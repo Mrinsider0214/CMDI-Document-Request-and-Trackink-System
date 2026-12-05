@@ -309,12 +309,12 @@ function bindClaimPanel(container) {
       setVerifiedClaim(container, request);
       container.dataset.claimNumber = request.claim_code || request.claim_number || input.value.trim();
       if (request.workflow_stage === 'RELEASED') {
-        result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Already released ' + escapeHtml(formatDate(request.released_at)) + ' by ' + escapeHtml(request.released_by_name || 'Registrar') + ' · Claimed ' + escapeHtml(request.claim_mode === 'representative' ? 'via Representative' : 'Personally') + '</div>' + documentPreview(request, request.released_at, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
+        result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Already released ' + escapeHtml(formatDate(request.released_at)) + ' by ' + escapeHtml(request.released_by_name || 'Registrar') + ' · Claimed ' + escapeHtml(request.claim_mode === 'representative' ? 'via Representative' : 'Personally') + '</div>' + printableView(request, request.released_at, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
         message.textContent = 'This transaction is already released. Reprint is available for printer issues.';
         return;
       }
       result.innerHTML = claimantSummary(request) + (data.eligible
-        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset><p data-release-validation class="form-message" role="alert" aria-live="assertive"></p>' + documentPreview(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
+        ? '<fieldset class="claimant-mode"><legend>Claimant Mode</legend><label><input type="radio" name="claim-mode" value="personal" checked> Claimed Personally</label><label><input type="radio" name="claim-mode" value="representative"> Claimed via Representative</label></fieldset><p data-release-validation class="form-message" role="alert" aria-live="assertive"></p>' + printableView(request, new Date().toISOString(), 'personal') + '<div class="registrar-actions"><button class="button button-primary" type="button" data-print-release data-code="' + escapeHtml(request.claim_code) + '">Print &amp; Mark Released</button></div>'
         : '<div class="callout callout-danger">' + data.blockers.map(escapeHtml).join('<br>') + '</div>');
       message.textContent = data.eligible ? 'Claim verified. Confirm claimant mode and release.' : 'Release blocked until all checks pass.';
     } catch (error) { message.textContent = error.message || 'Claim verification failed.'; }
@@ -341,11 +341,10 @@ function documentPreview(request, issueDate, claimMode) {
 }
 
 function printDocument(container) {
-  const request = getVerifiedClaim(container);
-  const preview = container.querySelector('[data-official-document]');
-  if (!request || !preview) {
+  const preview = container.querySelector('[data-printable-view] [data-official-document]');
+  if (!preview) {
     const message = container?.querySelector('[data-claim-message]');
-    if (message) message.textContent = 'Verify a claim before printing its document.';
+    if (message) message.textContent = 'Open a verified or released document before printing.';
     return;
   }
   // Printing is presentation only: do not submit, reload, or rebuild the counter.
@@ -358,6 +357,11 @@ function printDocument(container) {
   window.print();
   // Some browsers do not emit afterprint (for example when printing is canceled).
   window.setTimeout(cleanup, 30000);
+}
+
+function printableView(request, issuedAt, claimMode) {
+  return '<section class="printable-view" data-printable-view><div class="printable-toolbar"><strong>Printable Document</strong><button class="button button-primary" type="button" data-print-document>Print / Save PDF</button></div>' +
+    '<section class="printable-details"><h3>Verified Claim Details</h3><dl><div><dt>Student Name</dt><dd>' + escapeHtml(request.full_name) + '</dd></div><div><dt>Student ID</dt><dd>' + escapeHtml(request.school_or_emp_id) + '</dd></div><div><dt>Program / Year Level</dt><dd>' + escapeHtml((request.program_level || 'Not provided') + ' / ' + (request.year_level || request.strand_or_course || 'Not provided')) + '</dd></div><div><dt>Document Requested</dt><dd>' + escapeHtml(request.document_name) + '</dd></div><div><dt>Purpose</dt><dd>' + escapeHtml(request.purpose || 'Official use') + '</dd></div><div><dt>Tracking Code</dt><dd>' + escapeHtml(request.tracking_code) + '</dd></div><div><dt>Claim Number</dt><dd>' + escapeHtml(request.claim_code || request.claim_number || '') + '</dd></div><div><dt>Claimant Mode</dt><dd>' + escapeHtml(claimMode === 'representative' ? 'Representative' : 'Personal') + '</dd></div><div><dt>Release Date / Time</dt><dd>' + escapeHtml(formatDate(issuedAt)) + '</dd></div></dl></section>' + documentPreview(request, issuedAt, claimMode) + '</section>';
 }
 
 async function releaseDocument(container, button, event) {
@@ -376,8 +380,9 @@ async function releaseDocument(container, button, event) {
   }
   if (validation) validation.textContent = '';
   // Print inside the original click gesture before the asynchronous release save.
-  const existingPreview = container.querySelector('[data-claim-result] [data-official-document]');
-  if (existingPreview) existingPreview.outerHTML = documentPreview(claim, new Date().toISOString(), mode);
+  const issuedAtForPrint = new Date().toISOString();
+  const existingPreview = container.querySelector('[data-claim-result] [data-printable-view]');
+  if (existingPreview) existingPreview.outerHTML = printableView(claim, issuedAtForPrint, mode);
   printDocument(container);
   button.disabled = true;
   try {
@@ -397,7 +402,7 @@ async function releaseDocument(container, button, event) {
     }
     activateRegistrarView(container, 'claims');
     const refreshedResult = container.querySelector('[data-claim-result]');
-    refreshedResult.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
+    refreshedResult.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + printableView(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
     container.querySelector('[data-claim-message]').textContent = 'Release saved. Status: RELEASED. The request was removed from Ready for Claim and added to Recently Released.';
   } catch (error) {
     const message = container.querySelector('[data-claim-message]');
@@ -414,7 +419,7 @@ async function reprintDocument(container, button) {
     setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || '';
     const result = container.querySelector('[data-claim-result]');
-    result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Released ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(request.claim_mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
+    result.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Released ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(request.claim_mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + printableView(request, issuedAt, request.claim_mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
     printDocument(container);
   } catch (error) { container.querySelector('[data-claim-message]').textContent = error.message || 'Could not reprint document.'; button.disabled = false; }
 }
