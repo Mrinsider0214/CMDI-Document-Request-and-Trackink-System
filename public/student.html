@@ -71,7 +71,17 @@
     <main id="main-content" class="page-main">
       <section aria-labelledby="dashboard-title">
         <div class="page-title-row"><div><p class="eyebrow">Student services</p><h1 id="dashboard-title" class="page-title">Your CMDI dashboard</h1><p class="page-subtitle">Track requests, clearances, and pickup details in one place.</p></div></div>
-        <p id="request-success-notice" class="form-notice hidden" role="status" aria-live="polite">Your document request has been submitted!</p>
+        <div id="request-success-modal" class="success-modal hidden" role="dialog" aria-modal="true" aria-labelledby="request-success-title" aria-describedby="request-success-message">
+          <div class="success-modal-backdrop" data-close-success-modal></div>
+          <section class="success-modal-card">
+            <button class="success-modal-close" type="button" data-close-success-modal aria-label="Close confirmation">×</button>
+            <span class="success-modal-icon" aria-hidden="true">✓</span>
+            <h2 id="request-success-title">Document Request Submitted!</h2>
+            <p id="request-success-message">Your document request has been submitted and is now on process. You can track its live status in Overview and Pickup Pass.</p>
+            <div id="request-success-summary" class="success-summary"></div>
+            <div class="success-modal-actions"><button class="button button-primary" type="button" data-success-action="pickup">View Pickup Pass</button><button class="button button-secondary" type="button" data-success-action="overview">Got It / View Overview</button></div>
+          </section>
+        </div>
         <div id="cutoff-banner" class="cutoff-banner" role="status" aria-live="polite">
           <span class="status-symbol" aria-hidden="true"><span>✓</span></span><div class="cutoff-copy"><p id="cutoff-title" class="cutoff-title">Checking today's request window…</p><p id="cutoff-detail" class="cutoff-detail">Your queue status will update shortly.</p><p id="live-clock" class="live-clock" aria-label="Current time in Manila"></p></div>
         </div>
@@ -121,7 +131,7 @@
         </section>
 
         <section id="panel-pickup" class="dashboard-panel hidden" role="tabpanel" aria-labelledby="tab-pickup" tabindex="0">
-          <div class="panel-grid"><section class="card"><div class="card-heading"><div><h2 class="card-title">Release windows</h2><p class="card-description">One-day processing releases are scheduled during these blocks.</p></div></div><div class="release-blocks"><div class="release-block"><strong>9:00 AM – 11:00 AM</strong><span>Morning release window</span></div><div class="release-block"><strong>2:00 PM – 4:00 PM</strong><span>Afternoon release window</span></div></div></section><section class="card"><div class="card-heading"><div><h2 class="card-title">Your pickup QR pass</h2><p class="card-description">A pass appears when a request is ready for pickup.</p></div></div><div id="pickup-state" class="loading-state">Checking ready requests…</div><div id="pickup-list" class="pickup-grid"></div></section></div>
+          <div class="panel-grid"><section class="card"><div class="card-heading"><div><h2 class="card-title">Release windows</h2><p class="card-description">One-day processing releases are scheduled during these blocks.</p></div></div><div class="release-blocks"><div class="release-block"><strong>9:00 AM – 11:00 AM</strong><span>Morning release window</span></div><div class="release-block"><strong>2:00 PM – 4:00 PM</strong><span>Afternoon release window</span></div></div></section><section class="card"><div class="card-heading"><div><h2 class="card-title">Your pickup pass</h2><p class="card-description">Your request and claim details stay together here.</p></div></div><div id="pickup-state" class="loading-state">Checking requests…</div><div id="pickup-list" class="pickup-grid"></div></section></div>
         </section>
       </section>
     </main>

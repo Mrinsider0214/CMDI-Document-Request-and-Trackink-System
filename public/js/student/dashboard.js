@@ -12,6 +12,11 @@ const STAGES = [
   ['READY_FOR_PICKUP', 'Ready for claim'],
   ['RELEASED', 'Released'],
 ];
+const REQUEST_STAGES = [
+  ['SUBMITTED', 'Document Requested'], ['CLEARANCE_CHECK', 'Clearance Cleared'],
+  ['PAYMENT_VERIFICATION', 'Payment & Processing'], ['PROCESSING', 'Payment & Processing'],
+  ['READY_FOR_PICKUP', 'Ready for Pickup'], ['RELEASED', 'Ready for Pickup'],
+];
 
 function formatDate(value) {
   if (!value) return 'Date not available';
@@ -40,6 +45,14 @@ function renderStepper(currentStage) {
     const current = index === currentIndex ? ' aria-current="step"' : '';
     return '<li class="stepper-step ' + state + '"' + current + '>' + escapeHtml(label) + '</li>';
   }).join('') + '</ol>';
+}
+
+function renderRequestProgress(request) {
+  const stageIndex = REQUEST_STAGES.findIndex(([stage]) => stage === request.workflow_stage);
+  const position = Math.max(0, Math.min(3, stageIndex < 0 ? 0 : stageIndex > 3 ? 3 : stageIndex));
+  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', '4. Ready for Pickup'];
+  return '<ol class="stepper request-progress" aria-label="Four-stage request progress">' + labels.map((label, index) =>
+    '<li class="stepper-step ' + (index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
 }
 
 function notificationId(record) {
@@ -136,14 +149,14 @@ export function renderDashboard(data) {
     list.innerHTML = '<div class="empty-state"><strong>No requests yet.</strong><br>Start a document request to see its progress here.</div>';
   } else {
     list.innerHTML = requests.map((request) => {
-      const status = request.queued_for_next_day ? 'Queued for next working day' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'Ready for claim' : String(request.workflow_stage || '').replaceAll('_', ' ');
+      const status = request.workflow_stage === 'RELEASED' ? 'RELEASED' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'READY FOR CLAIM' : request.queued_for_next_day ? 'QUEUED FOR NEXT WORKING DAY' : 'FOR PROCESSING';
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
         '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +
-        '<div class="request-meta"><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
-        '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Fee: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
+        '<div class="request-meta"><span>Quantity: ' + escapeHtml(request.quantity) + '</span><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
+        '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') + '</div>' +
-        renderStepper(request.workflow_stage) + '</article>';
+        renderRequestProgress(request) + '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button></article>';
     }).join('');
   }
 

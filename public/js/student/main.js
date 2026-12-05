@@ -17,7 +17,7 @@ let refreshTimer = null;
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
     const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-    return !['READY_FOR_PICKUP', 'RELEASED'].includes(status);
+    return status !== 'RELEASED';
   }) || null;
 }
 
@@ -69,6 +69,53 @@ function wireTabs() {
   document.querySelectorAll('[data-open-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.openTab, true));
   });
+  document.getElementById('request-list')?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-open-tab="pickup"]')) switchTab('pickup', true);
+  });
+}
+
+function closeSuccessModal(event) {
+  event?.preventDefault();
+  document.getElementById('request-success-modal')?.classList.add('hidden');
+}
+
+function showSuccessModal(request) {
+  if (!request) return;
+  const queued = Boolean(request.queued_for_next_day);
+  const status = request.workflow_stage === 'READY_FOR_PICKUP' ? 'READY FOR CLAIM'
+    : request.workflow_stage === 'RELEASED' ? 'RELEASED'
+      : queued ? 'QUEUED FOR NEXT WORKING DAY' : 'FOR PROCESSING';
+  const summary = document.getElementById('request-success-summary');
+  summary.replaceChildren();
+  const rows = [
+    ['Document', request.document_name], ['Quantity', request.quantity],
+    ['Total fee', new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(request.computed_total_fee || 0))],
+    ['Claiming method', request.claiming_mode === 'REPRESENTATIVE' ? 'Authorized Representative' : 'Claiming Personally'],
+  ];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'success-summary-row';
+    const key = document.createElement('strong'); key.textContent = label;
+    const detail = document.createElement('span'); detail.textContent = value ?? '—';
+    row.append(key, detail); summary.append(row);
+  }
+  const badge = document.createElement('span');
+  badge.className = 'status-badge ' + (queued ? 'status-queued' : request.workflow_stage === 'READY_FOR_PICKUP' ? 'status-ready' : 'status-pending');
+  badge.textContent = status;
+  summary.append(badge);
+  document.getElementById('request-success-modal').classList.remove('hidden');
+}
+
+function wireSuccessModal() {
+  const modal = document.getElementById('request-success-modal');
+  modal.addEventListener('click', (event) => {
+    if (event.target.closest('[data-close-success-modal]')) closeSuccessModal(event);
+    const action = event.target.closest('[data-success-action]');
+    if (!action) return;
+    event.preventDefault();
+    closeSuccessModal();
+    switchTab(action.dataset.successAction === 'pickup' ? 'pickup' : 'overview', true);
+  });
 }
 
 function ensureWizard() {
@@ -76,13 +123,13 @@ function ensureWizard() {
   wizardPromise = initWizard({
     getClearances: () => snapshot?.clearances || [],
     getActiveRequest: activeStudentRequest,
-    onRequestCreated: async () => {
+    onRequestCreated: async (result) => {
       await refreshDashboard().catch(() => {});
       const wizard = await wizardPromise;
       wizard?.resetDraft();
-      const notice = document.getElementById('request-success-notice');
-      notice.textContent = 'Your document request has been submitted!';
-      notice.classList.remove('hidden');
+      const requestId = result?.request?.id;
+      const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId)) || activeStudentRequest();
+      showSuccessModal(request);
       switchTab('overview');
     },
   }).catch((error) => {
@@ -150,11 +197,22 @@ document.addEventListener('DOMContentLoaded', () => {
     onProceed: proceedToWizardPayment,
   });
   wireTabs();
+  wireSuccessModal();
   setClearanceLoading();
   setPickupLoading();
   startLiveUpdates();
   window.addEventListener('cmdi:student-dashboard-error', (event) => {
     showDashboardError(event.detail);
+  });
+  window.addEventListener('cmdi:student-sync-request', async () => {
+    const button = document.querySelector('[data-pickup-sync]');
+    if (button) { button.disabled = true; button.textContent = 'Syncing…'; }
+    try { await refreshSharedStore(); await refreshDashboard(); }
+    catch (error) { showPickupError(error); }
+    finally {
+      const current = document.querySelector('[data-pickup-sync]');
+      if (current) { current.disabled = false; current.textContent = 'Refresh / Sync Status'; }
+    }
   });
   initAuth(enterDashboard);
   document.getElementById('sync-store')?.addEventListener('click', async (event) => {
