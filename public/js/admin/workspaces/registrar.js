@@ -347,14 +347,22 @@ function documentPreview(request, issueDate, claimMode) {
 
 function printDocument(container) {
   const request = getVerifiedClaim(container);
-  if (!request || !container.querySelector('[data-official-document]')) {
+  const preview = container.querySelector('[data-official-document]');
+  if (!request || !preview) {
     const message = container?.querySelector('[data-claim-message]');
     if (message) message.textContent = 'Verify a claim before printing its document.';
     return;
   }
+  // Printing is presentation only: do not submit, reload, or rebuild the counter.
   document.body.classList.add('print-cmdi-document');
+  const cleanup = () => {
+    document.body.classList.remove('print-cmdi-document');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup, { once: true });
   window.print();
-  window.setTimeout(() => document.body.classList.remove('print-cmdi-document'), 500);
+  // Some browsers do not emit afterprint (for example when printing is canceled).
+  window.setTimeout(cleanup, 30000);
 }
 
 async function releaseDocument(container, button, printFirst = false, event) {
@@ -375,6 +383,9 @@ async function releaseDocument(container, button, printFirst = false, event) {
   button.disabled = true;
   try {
     const { request, issuedAt } = await apiRequest('/staff/claims/release', { method: 'POST', body: { code: button.dataset.code, claim_mode: mode } });
+    if (request?.workflow_stage !== 'RELEASED' || !request.released_at || !issuedAt) {
+      throw new Error('The release service did not confirm RELEASED status and a release timestamp.');
+    }
     setVerifiedClaim(container, request);
     container.dataset.claimNumber = request.claim_code || button.dataset.code;
     container.dataset.registrarView = 'claims';
@@ -389,10 +400,11 @@ async function releaseDocument(container, button, printFirst = false, event) {
     activateRegistrarView(container, 'claims');
     const refreshedResult = container.querySelector('[data-claim-result]');
     refreshedResult.innerHTML = claimantSummary(request) + '<div class="callout callout-success">Release saved ' + escapeHtml(formatDate(issuedAt)) + ' · ' + escapeHtml(mode === 'representative' ? 'Claimed via Representative' : 'Claimed Personally') + '</div>' + documentPreview(request, issuedAt, mode) + '<div class="registrar-actions"><button class="button button-secondary" type="button" data-print-document>Print Document</button><button class="button button-secondary" type="button" data-reprint-document data-code="' + escapeHtml(request.claim_code) + '">Reprint Document</button></div>';
-    container.querySelector('[data-claim-message]').textContent = 'Release saved. The request is now in Recently Released.';
+    container.querySelector('[data-claim-message]').textContent = 'Release saved. Status: RELEASED. The request was removed from Ready for Claim and added to Recently Released.';
   } catch (error) {
     const message = container.querySelector('[data-claim-message]');
     if (message) message.textContent = error.message || 'Release failed.';
+    if (validation) validation.textContent = error.message || 'Release failed. The request was not confirmed as released.';
     button.disabled = false;
   }
 }
