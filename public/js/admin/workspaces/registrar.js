@@ -15,6 +15,62 @@ const FILTERS = [
   ['URGENT', 'Urgent Flagged'],
 ];
 
+let markReadyDelegateBound = false;
+
+function bindMarkReadyDelegate() {
+  if (markReadyDelegateBound) return;
+  markReadyDelegateBound = true;
+  document.addEventListener('click', async (event) => {
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const button = target?.closest('button[data-action="mark-ready-for-claim"]');
+    if (!button) return;
+    const container = button.closest('#role-workspace');
+    const row = button.closest('[data-registrar-row]');
+    if (!container || !row) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    await markRequestReady(container, row, button);
+  });
+}
+
+async function markRequestReady(container, row, button) {
+  const requestId = row.dataset.requestId || row.dataset.requestKey || row.dataset.registrarRow;
+  const trackingCode = row.dataset.requestTracking || row.querySelector('td strong')?.textContent?.trim();
+  const lookupKey = requestId || trackingCode;
+  if (!lookupKey) {
+    setNotice(container, 'Could not identify this request by ID or tracking number.', 'error');
+    return;
+  }
+  button.disabled = true;
+  try {
+    await apiRequest('/staff/requests/' + encodeURIComponent(lookupKey), {
+      method: 'PATCH',
+      body: {
+        workflow_stage: 'READY_FOR_CLAIM',
+        release_window: row.querySelector('[data-release-window]')?.value || null,
+        urgent_flag: Boolean(row.querySelector('[data-urgent-flag]')?.checked),
+      },
+    });
+    await load(container, container.dataset.activeFilter || 'ALL');
+    const readyRowExists = [...container.querySelectorAll('[data-view-panel="claims"] [data-ready-request], [data-view-panel="claims"] [data-ready-tracking]')]
+      .some((readyRow) => (requestId && [readyRow.dataset.readyRequest, readyRow.dataset.readyKey].includes(requestId))
+        || (trackingCode && readyRow.dataset.readyTracking === trackingCode));
+    if (!readyRowExists) throw new Error('The request was updated, but no ready claim appeared after refresh. Reload the workspace and verify the request.');
+    activateRegistrarView(container, 'claims');
+    setNotice(container, 'Marked Ready for Claim — Claim Number and QR Code issued and moved to Claims & Release Counter.', 'success');
+  } catch (error) {
+    console.warn('Registrar claim issuance failed', { requestId, trackingCode, error });
+    if (!container.querySelector('.workspace-alert')) {
+      container.insertAdjacentHTML('afterbegin', '<p class="workspace-alert callout callout-danger" role="alert" aria-live="assertive"></p>');
+    }
+    setNotice(container, error.message || 'The request could not be marked ready for claim.', 'error');
+    const currentRow = [...container.querySelectorAll('[data-registrar-row]')]
+      .find((candidate) => candidate.dataset.registrarRow === row.dataset.registrarRow);
+    const currentButton = currentRow?.querySelector('[data-mark-ready-for-claim]');
+    if (currentButton) currentButton.disabled = false;
+  }
+}
+
 function localHourMinute(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
@@ -44,7 +100,7 @@ function renderQueueRows(requests) {
     const urgent = Boolean(Number(request.urgent_flag));
     const requestKey = request.id ?? request.request_id ?? request.requestId ?? request.tracking_number ?? request.trackingNumber ?? request.tracking_code;
     const trackingCode = request.tracking_code ?? request.tracking_number ?? request.trackingNumber ?? '';
-    return '<tr data-registrar-row="' + escapeHtml(requestKey) + '" data-request-id="' + escapeHtml(request.id ?? request.request_id ?? request.requestId ?? '') + '" data-request-tracking="' + escapeHtml(trackingCode) + '">' +
+    return '<tr data-registrar-row="' + escapeHtml(requestKey) + '" data-request-key="' + escapeHtml(requestKey) + '" data-request-id="' + escapeHtml(request.id ?? request.request_id ?? request.requestId ?? '') + '" data-request-tracking="' + escapeHtml(trackingCode) + '">' +
       '<td class="nowrap"><strong>' + escapeHtml(trackingCode) + '</strong><br>' + statusBadge(request.workflow_stage) + '</td>' +
       '<td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + ' · ' + escapeHtml(request.program_level) + '</span></td>' +
       '<td class="wide-cell">' + escapeHtml(request.document_name) + '<br><span class="account-label">' + escapeHtml(request.processing_days_label) + '</span></td>' +
@@ -94,6 +150,7 @@ function render(container, data, activeFilter = 'ALL') {
     templates: ['Pending final Registrar requirement', 'Other deficiency — add details below'],
     reload: () => load(container, container.dataset.activeFilter || 'ALL'),
   });
+  bindMarkReadyDelegate();
   if (!container.dataset.registrarBound) {
     container.dataset.registrarBound = 'true';
     container.dataset.activeFilter = activeFilter;
@@ -136,14 +193,13 @@ function render(container, data, activeFilter = 'ALL') {
       const row = event.target.closest('[data-registrar-row]');
       if (!row) return;
       const requestId = row.dataset.requestId || row.dataset.registrarRow;
-      const action = event.target.closest('[data-action="mark-ready-for-claim"], [data-advance-stage], [data-save-controls]');
+      const action = event.target.closest('[data-advance-stage], [data-save-controls]');
       if (!action) return;
-      const isMarkReady = action.hasAttribute('data-mark-ready-for-claim');
+      const isMarkReady = false;
       const releaseWindow = row.querySelector('[data-release-window]')?.value || null;
       const urgentFlag = Boolean(row.querySelector('[data-urgent-flag]')?.checked);
       const body = { release_window: releaseWindow, urgent_flag: urgentFlag };
       if (action.hasAttribute('data-advance-stage')) body.workflow_stage = action.dataset.advanceStage;
-      if (isMarkReady) body.workflow_stage = 'READY_FOR_CLAIM';
       action.disabled = true;
       try {
         const trackingCode = row.dataset.requestTracking || row.querySelector('td strong')?.textContent?.trim();
@@ -151,17 +207,11 @@ function render(container, data, activeFilter = 'ALL') {
         if (!lookupKey) throw new Error('Could not identify this request by ID or tracking number.');
         await apiRequest('/staff/requests/' + encodeURIComponent(lookupKey), { method: 'PATCH', body });
         await load(container, container.dataset.activeFilter || 'ALL');
-        if (isMarkReady) {
-          const readyRowExists = [...container.querySelectorAll('[data-view-panel="claims"] [data-ready-request]')]
-            .some((readyRow) => readyRow.dataset.readyRequest === requestId || readyRow.dataset.readyTracking === trackingCode);
-          if (!readyRowExists) throw new Error('The request was updated, but the refreshed Claims & Release Counter did not show a ready claim. Reload the workspace and verify the request.');
-          activateRegistrarView(container, 'claims');
-        }
         setNotice(container, isMarkReady
           ? 'Marked Ready for Claim — Claim Number and QR Code issued and moved to Claims & Release Counter.'
           : 'Request controls saved.', 'success');
       } catch (error) {
-        console.warn('Registrar request action failed', { requestId, action: isMarkReady ? 'mark-ready-for-claim' : 'update', error });
+        console.warn('Registrar request action failed', { requestId, action: 'update', error });
         if (!container.querySelector('.workspace-alert')) {
           container.insertAdjacentHTML('afterbegin', '<p class="workspace-alert callout callout-danger" role="alert" aria-live="assertive"></p>');
         }
