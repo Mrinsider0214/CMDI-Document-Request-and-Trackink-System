@@ -76,7 +76,15 @@ function ensureWizard() {
   wizardPromise = initWizard({
     getClearances: () => snapshot?.clearances || [],
     getActiveRequest: activeStudentRequest,
-    onRequestCreated: async () => { await refreshDashboard().catch(() => {}); },
+    onRequestCreated: async () => {
+      await refreshDashboard().catch(() => {});
+      const wizard = await wizardPromise;
+      wizard?.resetDraft();
+      const notice = document.getElementById('request-success-notice');
+      notice.textContent = 'Your document request has been submitted!';
+      notice.classList.remove('hidden');
+      switchTab('overview');
+    },
   }).catch((error) => {
     const state = document.getElementById('wizard-state');
     state.className = 'error-state';

@@ -225,6 +225,23 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     return '';
   }
 
+  function resetDraft() {
+    form.reset();
+    select.value = '';
+    quantity.value = '1';
+    representativeUploads.classList.add('hidden');
+    ['auth-letter', 'representative-id', 'student-id'].forEach((id) => {
+      documentObject(id).required = false;
+    });
+    documentObject('wizard-state').className = 'loading-state hidden';
+    documentObject('wizard-state').textContent = '';
+    documentObject('payment-slip').replaceChildren();
+    form.classList.remove('hidden');
+    submitted = false;
+    showStep(1);
+    renderEstimate();
+  }
+
   function renderSlip(slip, request) {
     state.className = 'payment-slip is-visible';
     state.innerHTML = '<h3>Digital Finance Payment Slip</h3>' +
@@ -239,16 +256,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       '<button class="button button-primary" type="button" id="new-request">Create another request</button>';
     documentObject('print-slip').addEventListener('click', () => window.print());
     documentObject('new-request').addEventListener('click', () => {
-      form.reset();
-      select.value = '';
-      quantity.value = '1';
-      representativeUploads.classList.add('hidden');
-      state.className = 'loading-state hidden';
-      state.textContent = '';
-      form.classList.remove('hidden');
-      submitted = false;
-      showStep(1);
-      renderEstimate();
+      resetDraft();
       select.focus();
     });
   }
@@ -308,6 +316,10 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     if (submitted) return;
     if (activeStep !== 4) return setMessage('Complete the first three steps before submitting.');
     if (!currentDocument()) return setMessage('Choose a document before submitting.');
+    const quantityValue = Number(quantity.value);
+    if (!Number.isInteger(quantityValue) || quantityValue < 1 || quantityValue > 20) return setMessage('Quantity must be a whole number from 1 to 20.');
+    const claimingMode = form.querySelector('[name="claiming_mode"]:checked')?.value;
+    if (!['SELF', 'REPRESENTATIVE'].includes(claimingMode)) return setMessage('Choose who will collect the document.');
     if (!documentObject('non-refundable').checked) return setMessage('Acknowledge the non-refundable policy before submitting.');
     const proofIssue = validateFile(documentObject('payment-proof'), 'Proof of payment');
     if (proofIssue) return setMessage(proofIssue);
@@ -316,7 +328,6 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     const remainingClearances = blockersFor(currentDocument());
     if (remainingClearances.length) {
       renderPrerequisite();
-      showStep(2);
       showClearanceWarning(remainingClearances);
       return;
     }
@@ -325,11 +336,12 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     try {
       const result = await apiRequest('/student/requests', { method: 'POST', body: new FormData(form) });
       submitted = true;
-      form.classList.add('hidden');
-      renderSlip(result.paymentSlip, result.request);
       await onRequestCreated?.(result);
     } catch (error) {
-      if (error.code === 'CLEARANCE_INCOMPLETE') showStep(2);
+      if (error.code === 'CLEARANCE_INCOMPLETE') {
+        renderPrerequisite();
+        showClearanceWarning(error.details?.length ? error.details : blockersFor(currentDocument()));
+      }
       setMessage(error.message || 'Your request could not be submitted.');
       if (error.details?.length) {
         const blockers = documentObject('prerequisite-blockers');
@@ -373,6 +385,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   return {
     goToPayment,
     resumeActiveRequest,
+    resetDraft,
     refreshClearances() { if (activeStep === 2) renderPrerequisite(); },
   };
 }
