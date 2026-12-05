@@ -163,6 +163,22 @@ function render(container, data, activeFilter = 'ALL') {
   if (!container.dataset.registrarBound) {
     container.dataset.registrarBound = 'true';
     container.dataset.activeFilter = activeFilter;
+    container.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+      const printButton = target?.closest('[data-print-document]');
+      if (printButton) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        printDocument(container);
+        return;
+      }
+      const releaseButton = target?.closest('[data-print-release]');
+      if (releaseButton) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void releaseDocument(container, releaseButton, event);
+      }
+    }, true);
     container.addEventListener('click', async (event) => {
       const navButton = event.target.closest('[data-registrar-view]');
       if (navButton) { activateRegistrarView(container, navButton.dataset.registrarView); return; }
@@ -170,10 +186,6 @@ function render(container, data, activeFilter = 'ALL') {
       if (quickReprint) { await reprintDocument(container, quickReprint); return; }
       const quickClaim = event.target.closest('[data-quick-claim]');
       if (quickClaim) { const input = container.querySelector('[data-claim-input]'); input.value = quickClaim.dataset.quickClaim; activateRegistrarView(container, 'claims'); container.querySelector('[data-claim-form]').requestSubmit(); return; }
-      const printButton = event.target.closest('[data-print-document]');
-      if (printButton) { event.preventDefault(); event.stopPropagation(); printDocument(container); return; }
-      const printReleaseAction = event.target.closest('[data-print-release]');
-      if (printReleaseAction) { event.preventDefault(); event.stopPropagation(); await releaseDocument(container, printReleaseAction, event); return; }
       const reprintAction = event.target.closest('[data-reprint-document]');
       if (reprintAction) { await reprintDocument(container, reprintAction); return; }
       if (event.target.closest('[data-camera-scan]')) { startCameraScan(container); return; }
@@ -353,13 +365,8 @@ function printDocument(container) {
     document.body.classList.remove('print-cmdi-document');
     window.removeEventListener('afterprint', cleanup);
   };
-  const scrollX = window.scrollX;
-  const scrollY = window.scrollY;
   window.addEventListener('afterprint', cleanup, { once: true });
   window.print();
-  // Browsers can alter scroll while opening/closing print preview. Restore only
-  // after the print lifecycle, without moving the page before the dialog opens.
-  window.setTimeout(() => window.scrollTo(scrollX, scrollY), 0);
   // Some browsers do not emit afterprint (for example when printing is canceled).
   window.setTimeout(cleanup, 30000);
 }

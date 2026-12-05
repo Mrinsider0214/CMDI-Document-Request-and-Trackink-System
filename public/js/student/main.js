@@ -214,6 +214,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (current) { current.disabled = false; current.textContent = 'Refresh / Sync Status'; }
     }
   });
+  const syncVisibleDashboard = () => {
+    if (document.visibilityState === 'visible' && !document.getElementById('app-view').classList.contains('hidden')) {
+      refreshSharedStore().then(() => refreshDashboard()).catch(() => {});
+    }
+  };
+  window.addEventListener('focus', syncVisibleDashboard);
+  document.addEventListener('visibilitychange', syncVisibleDashboard);
   initAuth(enterDashboard);
   document.getElementById('sync-store')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
