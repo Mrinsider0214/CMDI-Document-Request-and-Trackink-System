@@ -53,7 +53,7 @@ function renderQueueRows(requests) {
       '<td><label class="checkbox-field"><input data-urgent-flag type="checkbox"' + (urgent ? ' checked' : '') + '> Urgent</label></td>' +
       '<td class="cell-actions">' +
         (request.payment_verified && request.clearance_complete && !isReady(request) && request.workflow_stage !== 'RELEASED'
-          ? '<button class="button button-primary button-small" type="button" data-mark-ready-for-claim>Mark Ready for Claim</button>'
+          ? '<button class="button button-primary button-small" type="button" data-action="mark-ready-for-claim" data-mark-ready-for-claim>Mark Ready for Claim</button>'
           : next ? '<button class="button button-primary button-small" type="button" data-advance-stage="' + escapeHtml(next) + '">Advance</button>' : '') +
         '<button class="button button-secondary button-small" type="button" data-save-controls>Save controls</button>' +
       '</td></tr>';
@@ -134,7 +134,7 @@ function render(container, data, activeFilter = 'ALL') {
       const row = event.target.closest('[data-registrar-row]');
       if (!row) return;
       const requestId = row.dataset.registrarRow;
-      const action = event.target.closest('[data-advance-stage], [data-mark-ready-for-claim], [data-save-controls]');
+      const action = event.target.closest('[data-action="mark-ready-for-claim"], [data-advance-stage], [data-save-controls]');
       if (!action) return;
       const isMarkReady = action.hasAttribute('data-mark-ready-for-claim');
       const releaseWindow = row.querySelector('[data-release-window]')?.value || null;
@@ -149,11 +149,20 @@ function render(container, data, activeFilter = 'ALL') {
         if (!lookupKey) throw new Error('Could not identify this request by ID or tracking number.');
         await apiRequest('/staff/requests/' + encodeURIComponent(lookupKey), { method: 'PATCH', body });
         await load(container, container.dataset.activeFilter || 'ALL');
-        if (isMarkReady) activateRegistrarView(container, 'claims');
+        if (isMarkReady) {
+          const readyRowExists = [...container.querySelectorAll('[data-view-panel="claims"] [data-ready-request]')]
+            .some((readyRow) => readyRow.dataset.readyRequest === requestId || readyRow.dataset.readyTracking === trackingCode);
+          if (!readyRowExists) throw new Error('The request was updated, but the refreshed Claims & Release Counter did not show a ready claim. Reload the workspace and verify the request.');
+          activateRegistrarView(container, 'claims');
+        }
         setNotice(container, isMarkReady
           ? 'Marked Ready for Claim — Claim Number and QR Code issued and moved to Claims & Release Counter.'
           : 'Request controls saved.', 'success');
       } catch (error) {
+        console.warn('Registrar request action failed', { requestId, action: isMarkReady ? 'mark-ready-for-claim' : 'update', error });
+        if (!container.querySelector('.workspace-alert')) {
+          container.insertAdjacentHTML('afterbegin', '<p class="workspace-alert callout callout-danger" role="alert" aria-live="assertive"></p>');
+        }
         setNotice(container, error.message || 'The request could not be updated.', 'error');
         const currentRow = [...container.querySelectorAll('[data-registrar-row]')].find((candidate) => candidate.dataset.registrarRow === requestId);
         const currentAction = currentRow?.querySelector('[data-mark-ready-for-claim], [data-advance-stage], [data-save-controls]');
@@ -194,7 +203,7 @@ function buildRegistrarViews(container, data) {
 }
 
 function quickTransactionList(ready, released) {
-  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + escapeHtml(request.claim_number || request.claim_code || 'No claim code') + '</strong><br>' + (request.qr_code ? '<img class="pickup-qr-image" width="80" height="80" src="' + escapeHtml(request.qr_code) + '" alt="QR for claim ' + escapeHtml(request.claim_number || request.claim_code) + '"><br>' : '') + '<span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(formatDate(releasedMode ? request.released_at : (request.ready_for_claim_at || request.claim_issued_at || request.created_at))) + '</td><td>' + (releasedMode ? '<button class="button button-secondary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_code || request.tracking_code) + '">Reprint</button>' : '<button class="button button-primary button-small" type="button" data-release-counter data-code="' + escapeHtml(request.claim_number || request.claim_code || request.tracking_code) + '">Mark Released</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
+  const rows = (items, releasedMode = false) => items.length ? items.map((request) => '<tr' + (!releasedMode ? ' data-ready-request="' + escapeHtml(request.id) + '" data-ready-tracking="' + escapeHtml(request.tracking_code) + '"' : '') + '><td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + '</span></td><td>' + escapeHtml(request.document_name) + '</td><td class="nowrap"><strong>' + escapeHtml(request.claim_number || request.claim_code || 'No claim code') + '</strong><br>' + (request.qr_code ? '<img class="pickup-qr-image" width="80" height="80" src="' + escapeHtml(request.qr_code) + '" alt="QR for claim ' + escapeHtml(request.claim_number || request.claim_code) + '"><br>' : '') + '<span class="account-label">' + escapeHtml(request.tracking_code) + '</span></td><td>' + escapeHtml(formatDate(releasedMode ? request.released_at : (request.ready_for_claim_at || request.claim_issued_at || request.created_at))) + '</td><td>' + (releasedMode ? '<button class="button button-secondary button-small" type="button" data-quick-claim="' + escapeHtml(request.claim_code || request.tracking_code) + '">Reprint</button>' : '<button class="button button-primary button-small" type="button" data-release-counter data-code="' + escapeHtml(request.claim_number || request.claim_code || request.tracking_code) + '">Mark Released</button>') + '</td></tr>').join('') : '<tr><td colspan="5" class="state state-empty">No transactions yet.</td></tr>';
   return '<section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Ready for Claim</h2><p class="panel-description">Claim Number and QR Code are ready for verification and release.</p></div><span class="role-pill">' + ready.length + ' waiting</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / QR / Tracking</th><th>Ready since</th><th>Action</th></tr></thead><tbody>' + rows(ready) + '</tbody></table></div></section><section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Recently Released</h2><p class="panel-description">Released transactions remain available for authorized reprints.</p></div><span class="role-pill">' + released.length + ' recent</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim Number</th><th>Released</th><th>Action</th></tr></thead><tbody>' + rows(released, true) + '</tbody></table></div></section>';
 }
 
