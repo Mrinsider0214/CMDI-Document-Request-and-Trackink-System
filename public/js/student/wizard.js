@@ -70,8 +70,8 @@ export async function initWizard({ getClearances, onRequestCreated }) {
   };
 
   function clearClearanceWarning() {
-    const inline = documentObject('clearance-proceed-alert');
-    const toast = documentObject('clearance-proceed-toast');
+    const inline = documentObject('wizard-clearance-alert');
+    const toast = documentObject('wizard-clearance-toast');
     inline.textContent = '';
     inline.classList.add('hidden');
     toast.textContent = '';
@@ -81,8 +81,8 @@ export async function initWizard({ getClearances, onRequestCreated }) {
 
   function showClearanceWarning(blockers) {
     const detail = CLEARANCE_WARNING + ' Remaining: ' + blockers.map(({ role }) => role).join(', ') + '.';
-    const inline = documentObject('clearance-proceed-alert');
-    const toast = documentObject('clearance-proceed-toast');
+    const inline = documentObject('wizard-clearance-alert');
+    const toast = documentObject('wizard-clearance-toast');
     inline.textContent = detail;
     inline.classList.remove('hidden');
     toast.textContent = detail;
@@ -197,8 +197,8 @@ export async function initWizard({ getClearances, onRequestCreated }) {
       else item.removeAttribute('aria-current');
     });
     backButton.disabled = index === 1;
-    nextButton.textContent = index === 3 ? 'Next: Claiming →' : 'Next';
-    nextButton.classList.toggle('hidden', index === 2 || index === 4);
+    nextButton.textContent = index === 2 ? 'Next: Proceed to Payment →' : index === 3 ? 'Next: Claiming →' : 'Next';
+    nextButton.classList.toggle('hidden', index === 4);
     submitButton.classList.toggle('hidden', index !== 4);
     documentObject('wizard-help').textContent = 'Step ' + index + ' of 4 · ' + STEPS[index - 1];
     setMessage('');
@@ -280,7 +280,9 @@ export async function initWizard({ getClearances, onRequestCreated }) {
     });
   }));
 
-  nextButton.addEventListener('click', () => {
+  nextButton.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (activeStep === 2) return goToPayment();
     if (activeStep === 1) {
       const value = Number(quantity.value);
       if (!currentDocument()) return setMessage('Choose a document to continue.');
@@ -340,16 +342,12 @@ export async function initWizard({ getClearances, onRequestCreated }) {
 
   function goToPayment() {
     if (!currentDocument()) {
-      showStep(1);
       setMessage('Choose a document in Step 1 before proceeding to payment.');
-      documentObject('step-one-title').focus();
       return false;
     }
     const quantityValue = Number(quantity.value);
     if (!Number.isInteger(quantityValue) || quantityValue < 1 || quantityValue > 20) {
-      showStep(1);
       setMessage('Quantity must be a whole number from 1 to 20.');
-      documentObject('quantity').focus();
       return false;
     }
     const blockers = blockersFor(currentDocument());
