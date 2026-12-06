@@ -86,7 +86,11 @@ function wireTabs() {
     cancelButton.disabled = true;
     cancelButton.textContent = 'Cancelling…';
     apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' })
-      .then(() => refreshDashboard())
+      .then(async () => {
+        await refreshDashboard();
+        const wizard = await wizardPromise;
+        wizard?.resetDraft();
+      })
       .catch((error) => {
         cancelButton.disabled = false;
         cancelButton.textContent = 'Cancel';
@@ -144,6 +148,7 @@ function ensureWizard() {
   wizardPromise = initWizard({
     getClearances: () => snapshot?.clearances || [],
     getActiveRequest: activeStudentRequest,
+    onDraftStarted: () => refreshDashboard(),
     onRequestCreated: async (result) => {
       await refreshDashboard().catch(() => {});
       const wizard = await wizardPromise;

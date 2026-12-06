@@ -49,12 +49,12 @@ function studentStageLabel(request) {
   if (request.clearance_hold || ['HOLD', 'ON_HOLD'].includes(stage)) return 'Clearance on Hold';
   if (['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage)) {
     const cleared = Number(request.cleared_signatories ?? request.clearance_cleared_count ?? 0);
-    return 'Clearance on Process' + (cleared ? ' · ' + cleared + ' of 7 cleared' : '');
+    return 'Clearance on Process';
   }
-  if (request.queued_for_next_day || ['QUEUED', 'QUEUED_NEXT_DAY'].includes(stage)) return 'Queued for Next Working Day';
   if (['PAYMENT_VERIFICATION', 'PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'AWAITING_PAYMENT'].includes(stage)
       || ['PENDING_VERIFICATION', 'PENDING'].includes(String(request.payment_status || '').toUpperCase())) return 'Payment Verification';
   if (['PROCESSING', 'DOCUMENT_PROCESSING', 'IN_PROCESS'].includes(stage) || request.payment_verified) return 'Document Processing';
+  if (request.queued_for_next_day || ['QUEUED', 'QUEUED_NEXT_DAY'].includes(stage)) return 'Queued for Next Working Day';
   if (stage === 'SUBMITTED') return 'Request Submitted';
   return 'In Queue';
 }
@@ -182,7 +182,8 @@ export function renderDashboard(data) {
         '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +
         '<div class="request-meta"><span>Quantity: ' + escapeHtml(request.quantity) + '</span><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
         '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
-        (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') + '</div>' +
+        (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') +
+        (['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage) ? '<span>' + escapeHtml(Number(request.cleared_signatories || 0)) + ' of 7 signatories cleared</span>' : '') + '</div>' +
         renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
         (!released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
     }).join('');

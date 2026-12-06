@@ -40,7 +40,7 @@ function validateFile(input, label) {
   return '';
 }
 
-export async function initWizard({ getClearances, getActiveRequest, onRequestCreated }) {
+export async function initWizard({ getClearances, getActiveRequest, onRequestCreated, onDraftStarted }) {
   const state = document.getElementById('wizard-state');
   const form = document.getElementById('request-form');
   const select = document.getElementById('document-id');
@@ -206,7 +206,8 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     const readyForClaim = request.payment_verified === true
       || ['VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase())
       || ['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '));
-    if (readyForClaim) showStep(4);
+    if (request.clearance_session || request.is_draft) showStep(1);
+    else if (readyForClaim) showStep(4);
     else if (isNewRequest) showStep(2);
   }
 
@@ -278,8 +279,14 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     return;
   }
 
-  select.addEventListener('change', () => {
+  select.addEventListener('change', async () => {
     renderEstimate();
+    if (select.value) {
+      try {
+        await apiRequest('/student/requests/draft', { method: 'POST', body: { document_id: select.value } });
+        await onDraftStarted?.();
+      } catch (error) { setMessage(error.message || 'The clearance request could not be started.'); }
+    }
     if (activeStep === 2) renderPrerequisite();
   });
   quantity.addEventListener('input', () => {

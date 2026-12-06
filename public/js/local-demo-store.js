@@ -476,6 +476,11 @@ function sortRequestsFifo(records) {
 function studentDashboard(state, user) {
   const clearances = userClearances(state, user.id);
   const requests = joinedRequests(state, user);
+  if (!requests.length && clearances.length === 7 && clearances.some((record) => record.status !== 'CLEARED')) {
+    requests.push({ id: `clearance-${user.id}`, student_user_id: user.id, document_name: 'Clearance in progress', tracking_code: 'Clearance session',
+      workflow_stage: 'CLEARANCE_CHECK', status: 'CLEARANCE_CHECK', created_at: clearances[0]?.updated_at, quantity: 1,
+      cleared_signatories: clearances.filter((record) => record.status === 'CLEARED').length, clearance_hold: clearances.some((record) => ['HOLD', 'ON HOLD'].includes(String(record.status).toUpperCase())), clearance_session: true });
+  }
   const cleared = clearances.filter((record) => record.status === 'CLEARED').length;
   return {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
@@ -517,7 +522,7 @@ function readUpload(body, field, required = false) {
 }
 
 function createStudentRequest(state, user, body) {
-  if (joinedRequests(state, user).some((request) => !isCancelled(request) && !['RELEASED'].includes(String(request.workflow_stage || '').toUpperCase())))
+  if (joinedRequests(state, user).some((request) => !request.is_draft && !isCancelled(request) && !['RELEASED'].includes(String(request.workflow_stage || '').toUpperCase())))
     throw new LocalRuleError('You already have an active request. Cancel or complete it before starting another.', 409, 'ACTIVE_REQUEST_EXISTS');
   const documentId = Number(getField(body, 'document_id'));
   const document = state.catalog.find((item) => item.id === documentId);
@@ -546,8 +551,10 @@ function createStudentRequest(state, user, body) {
   const fee = calculateFee(document, getField(body, 'quantity'));
   if (!Number.isFinite(amountPaid) || amountPaid < 0 || Math.round(amountPaid * 100) !== Math.round(fee.total * 100)) throw new LocalRuleError('Amount paid must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
   const cutoff = evaluateCutoff(state.settings);
-  const number = state.counters.request++;
+  const draft = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  const number = draft ? draft.id : state.counters.request++;
   const request = {
+    ...(draft || {}),
     id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`,
     purpose: String(getField(body, 'purpose') || '').trim().slice(0, 300),
     student_user_id: user.id, document_id: document.id, quantity: fee.quantity,
@@ -558,9 +565,10 @@ function createStudentRequest(state, user, body) {
     amount_paid: Number(amountPaid.toFixed(2)), payment_submitted_at: new Date().toISOString(),
     payment_status: 'PENDING_VERIFICATION', payment_verified: false, workflow_stage: 'PAYMENT_VERIFICATION',
     queued_for_next_day: cutoff.status === 'QUEUED_NEXT_DAY', urgent_flag: false,
-    release_window: null, created_at: new Date().toISOString(),
+    release_window: null, is_draft: false, created_at: draft?.created_at || new Date().toISOString(),
   };
-  state.requests.push(request);
+  if (draft) Object.assign(draft, request);
+  else state.requests.push(request);
   addAudit(state, user, 'DOCUMENT_REQUEST_CREATED', 'document_request', request.id, { trackingCode: request.tracking_code, documentCode: document.code, total: fee.total, queuedForNextDay: request.queued_for_next_day });
   writeStore(state);
   return {
@@ -569,7 +577,28 @@ function createStudentRequest(state, user, body) {
   };
 }
 
+function startStudentDraft(state, user, body) {
+  const documentId = Number(body?.document_id);
+  const document = state.catalog.find((item) => item.id === documentId);
+  if (!document) throw new LocalRuleError('Choose a valid document.', 404, 'DOCUMENT_NOT_FOUND');
+  if (document.eligible_program !== 'BOTH' && document.eligible_program !== user.program_level) throw new LocalRuleError('This document is not available for your program.', 403, 'DOCUMENT_NOT_ELIGIBLE');
+  const existing = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  const number = existing?.id || state.counters.request++;
+  const now = new Date().toISOString();
+  const draft = { ...(existing || {}), id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`, student_user_id: user.id,
+    document_id: document.id, quantity: 1, purpose: '', workflow_stage: 'CLEARANCE_CHECK', status: 'CLEARANCE_CHECK', payment_status: null,
+    is_draft: true, created_at: existing?.created_at || now, updated_at: now };
+  if (existing) Object.assign(existing, draft); else state.requests.push(draft);
+  writeStore(state);
+  return { request: { id: draft.id, workflow_stage: draft.workflow_stage, tracking_code: draft.tracking_code } };
+}
+
 function cancelStudentRequest(state, user, id) {
+  if (String(id) === `clearance-${user.id}`) {
+    for (const record of userClearances(state, user.id)) if (record.status !== 'CLEARED') Object.assign(record, { status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: new Date().toISOString() });
+    writeStore(state);
+    return { request: { id, status: 'CANCELLED', workflow_stage: 'CANCELLED' } };
+  }
   const request = state.requests.find((entry) => String(entry.id) === String(id) && requestBelongsToUser(entry, user));
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
@@ -581,6 +610,9 @@ function cancelStudentRequest(state, user, id) {
   request.workflow_stage = 'CANCELLED';
   request.cancelled_at = now;
   request.updated_at = now;
+  if (request.is_draft) {
+    for (const record of userClearances(state, user.id)) if (record.status !== 'CLEARED') Object.assign(record, { status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: now });
+  }
   addAudit(state, user, 'DOCUMENT_REQUEST_CANCELLED', 'document_request', request.id, { trackingCode: request.tracking_code });
   writeStore(state);
   return { request: { id: request.id, status: request.status, workflow_stage: request.workflow_stage, cancelled_at: now } };
@@ -989,6 +1021,7 @@ function dispatch(portal, path, method, body, token) {
       return { documents, peakSeasonTor: Boolean(state.settings.peak_season_tor) };
     }
     if (normalizedPath === '/student/requests' && method === 'POST') return createStudentRequest(state, user, body);
+    if (normalizedPath === '/student/requests/draft' && method === 'POST') return startStudentDraft(state, user, body);
     const cancelRequest = /^\/student\/requests\/([^/]+)\/cancel$/.exec(normalizedPath);
     if (cancelRequest && method === 'POST') return cancelStudentRequest(state, user, cancelRequest[1]);
     if (normalizedPath === '/student/clearance/copy' && method === 'GET') return clearanceCopy(state, user);
