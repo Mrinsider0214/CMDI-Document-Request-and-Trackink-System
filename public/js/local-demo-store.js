@@ -618,8 +618,8 @@ function createStudentRequest(state, user, body) {
     auth_letter_ref: representativeFiles.auth_letter, rep_id_ref: representativeFiles.representative_id,
     student_id_ref: representativeFiles.student_id, payment_proof_ref: paymentProof,
     payment_method: paymentMethod, payment_reference: paymentReference,
-    amount_paid: Number(amountPaid.toFixed(2)), payment_submitted_at: new Date().toISOString(),
-    payment_status: 'PENDING_VERIFICATION', payment_verified: false, workflow_stage: 'PAYMENT_VERIFICATION',
+    amount_paid: Number(amountPaid.toFixed(2)), payment_submitted: true, payment_submitted_at: new Date().toISOString(),
+    payment_status: 'PENDING_VERIFICATION', payment_verified: false, wizard_step: 4, status: 'Payment Submitted', workflow_stage: 'PAYMENT_VERIFICATION',
     queued_for_next_day: cutoff.status === 'QUEUED_NEXT_DAY', urgent_flag: false,
     release_window: null, is_draft: false, created_at: draft?.created_at || new Date().toISOString(),
   };
@@ -663,6 +663,28 @@ function startStudentDraft(state, user, body) {
   }
   writeStore(state);
   return { request: { id: draft.id, workflow_stage: draft.workflow_stage, tracking_code: draft.tracking_code } };
+}
+
+function submitStudentPayment(state, user, body) {
+  const request = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  if (!request) throw new LocalRuleError('Start a document request before submitting payment.', 409, 'REQUEST_DRAFT_NOT_FOUND');
+  const paymentMethod = String(getField(body, 'payment_method') || '').trim().toUpperCase();
+  const paymentReference = String(getField(body, 'payment_reference') || '').trim();
+  const paymentProof = readUpload(body, 'payment_proof', true);
+  const amountPaid = Number(getField(body, 'amount_paid'));
+  const document = state.catalog.find((entry) => entry.id === request.document_id);
+  const expected = calculateFee(document, getField(body, 'quantity') || request.quantity).total;
+  if (!['CASHIER', 'BANK_TRANSFER', 'GCASH', 'OTHER'].includes(paymentMethod)) throw new LocalRuleError('Choose a valid payment method.', 400, 'INVALID_PAYMENT_METHOD');
+  if (!paymentReference || paymentReference.length > 120) throw new LocalRuleError('Enter a valid payment reference number.', 400, 'INVALID_PAYMENT_REFERENCE');
+  if (!Number.isFinite(amountPaid) || amountPaid < 0 || Math.round(amountPaid * 100) !== Math.round(expected * 100)) throw new LocalRuleError('Amount paid must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
+  if (!['true', '1', true].includes(getField(body, 'non_refundable_acknowledged'))) throw new LocalRuleError('Confirm the non-refundable fee policy before submitting.', 400, 'NON_REFUNDABLE_ACKNOWLEDGMENT_REQUIRED');
+  Object.assign(request, {
+    payment_method: paymentMethod, payment_reference: paymentReference, payment_proof_ref: paymentProof,
+    amount_paid: Number(amountPaid.toFixed(2)), payment_submitted: true, payment_submitted_at: new Date().toISOString(),
+    payment_status: 'PENDING_VERIFICATION', status: 'Payment Submitted', workflow_stage: 'PAYMENT_VERIFICATION', wizard_step: 4,
+  });
+  writeStore(state);
+  return { request: { id: request.id, wizard_step: 4, payment_submitted: true, payment_status: request.payment_status } };
 }
 
 function cancelStudentRequest(state, user, id) {
@@ -1115,6 +1137,7 @@ function dispatch(portal, path, method, body, token) {
     }
     if (normalizedPath === '/student/requests' && method === 'POST') return createStudentRequest(state, user, body);
     if (normalizedPath === '/student/requests/draft' && method === 'POST') return startStudentDraft(state, user, body);
+    if (normalizedPath === '/student/requests/payment' && method === 'POST') return submitStudentPayment(state, user, body);
     const cancelRequest = /^\/student\/requests\/([^/]+)\/cancel$/.exec(normalizedPath);
     if (cancelRequest && method === 'POST') return cancelStudentRequest(state, user, cancelRequest[1]);
     if (normalizedPath === '/student/clearance/copy' && method === 'GET') return clearanceCopy(state, user);

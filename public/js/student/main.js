@@ -58,7 +58,7 @@ function switchTab(name, focusButton = false, resetRequest = false) {
   if (name === 'pickup' && snapshot) renderPickup(snapshot.requests || []);
   if (name === 'request') {
     ensureWizard().then((wizard) => {
-      if (resetRequest) wizard?.resetDraft();
+      if (resetRequest && !activeStudentRequest()) wizard?.resetDraft();
     });
   }
 }
@@ -164,8 +164,6 @@ function ensureWizard() {
     onDraftStarted: () => refreshDashboard(),
     onRequestCreated: async (result) => {
       await refreshDashboard().catch(() => {});
-      const wizard = await wizardPromise;
-      wizard?.resetDraft();
       const requestId = result?.request?.id;
       const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId)) || activeStudentRequest();
       showSuccessModal(request);

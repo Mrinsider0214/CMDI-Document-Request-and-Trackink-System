@@ -57,6 +57,8 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   let submitted = false;
   let clearanceToastTimer;
   let resumedRequestId = null;
+  const WIZARD_STATE_KEY = 'cmdi.student.wizard-step';
+  let wizardStep = 1;
 
   const setMessage = (text, isError = true) => {
     message.textContent = text || '';
@@ -72,6 +74,30 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       .filter((role) => !['CLEARED', 'APPROVED'].includes(String(records.get(role)?.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ')))
       .map((role) => ({ role, status: records.get(role)?.status || 'PENDING', remarks: records.get(role)?.remarks || '' }));
   };
+
+  function resolveWizardStep(request) {
+    if (!request) return 1;
+    const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+    if (request.payment_submitted || request.payment_submitted_at || request.payment_proof_ref || request.payment_proof
+      || ['PENDING_VERIFICATION', 'PENDING_PAYMENT_VERIFICATION', 'PAYMENT_VERIFICATION', 'VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase())
+      || ['PAYMENT_VERIFICATION', 'PROCESSING', 'READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'RELEASED'].includes(stage)) return 4;
+    if (request.is_draft || request.clearance_session) return 1;
+    if (request.clearance_tier === 'NONE' || requestClearanceComplete(request)) return 3;
+    return 2;
+  }
+
+  function requestClearanceComplete(request) {
+    const required = request.required_signatories || [];
+    if (!required.length) return false;
+    const records = new Map(clearances().map((record) => [record.signatory_role, record]));
+    return required.every((role) => ['CLEARED', 'APPROVED'].includes(String(records.get(role)?.status || '').toUpperCase()));
+  }
+
+  function persistWizardStep(step, request = getActiveRequest?.()) {
+    wizardStep = step;
+    try { localStorage.setItem(WIZARD_STATE_KEY, JSON.stringify({ requestId: request?.id ?? null, wizard_step: step })); } catch { /* Storage is optional; the request remains authoritative. */ }
+    if (request) request.wizard_step = step;
+  }
 
   function clearClearanceWarning() {
     const inline = documentObject('wizard-clearance-alert');
@@ -186,6 +212,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     const stepIndex = Math.max(1, Math.min(4, Number(index) || 1));
     index = stepIndex;
     activeStep = index;
+    persistWizardStep(index);
     steps.forEach((step) => step.classList.toggle('is-active', Number(step.dataset.wizardStep) === index));
     progress.forEach((item, stepIndex) => {
       item.classList.toggle('is-complete', stepIndex + 1 < index);
@@ -204,7 +231,6 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
 
   function resumeActiveRequest(request) {
     if (!request || !catalog.length) return;
-    const isNewRequest = String(request.id ?? request.tracking_code ?? '') !== resumedRequestId;
     resumedRequestId = String(request.id ?? request.tracking_code ?? '');
     const documentId = String(request.document_id ?? '');
     if ([...select.options].some((option) => option.value === documentId)) select.value = documentId;
@@ -214,12 +240,9 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     form.classList.remove('hidden');
     state.className = 'loading-state hidden';
     submitted = false;
-    const readyForClaim = request.payment_verified === true
-      || ['VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase())
-      || ['READY_FOR_PICKUP', 'READY FOR CLAIM'].includes(String(request.workflow_stage || '').toUpperCase().replaceAll('_', ' '));
-    if (request.clearance_session || request.is_draft) showStep(1);
-    else if (readyForClaim) showStep(4);
-    else if (isNewRequest) showStep(2);
+    const completion = ['RELEASED', 'CANCELLED', 'CANCELED'].includes(String(request.workflow_stage || request.status || '').toUpperCase().replaceAll(' ', '_'));
+    if (completion) { showStep(1); return; }
+    showStep(resolveWizardStep(request));
   }
 
   function validateRepresentative() {
@@ -326,9 +349,24 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     }
     if (activeStep === 3) {
       if (!currentDocument()) return setMessage('Choose a document first.');
+      if (!documentObject('payment-method').value || !documentObject('payment-reference').value.trim()) return setMessage('Enter your payment method and reference number.');
+      const amount = Number(documentObject('amount-paid').value);
+      if (!Number.isFinite(amount) || amount < 0) return setMessage('Enter a valid amount paid.');
       if (!documentObject('non-refundable').checked) return setMessage('Acknowledge the non-refundable policy before continuing.');
       const proofIssue = validateFile(documentObject('payment-proof'), 'Proof of payment');
       if (proofIssue) return setMessage(proofIssue);
+      persistWizardStep(4);
+      nextButton.disabled = true;
+      setMessage('Submitting payment details…', false);
+      try {
+        await apiRequest('/student/requests/payment', { method: 'POST', body: new FormData(form) });
+        await onDraftStarted?.();
+        showStep(4);
+      } catch (error) {
+        persistWizardStep(3);
+        setMessage(error.message || 'Payment details could not be submitted.');
+      } finally { nextButton.disabled = false; }
+      return;
     }
     if (activeStep < 4) showStep(activeStep + 1);
   });
@@ -357,8 +395,10 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     submitButton.disabled = true;
     setMessage('Submitting your request…', false);
     try {
+      persistWizardStep(4);
       const result = await apiRequest('/student/requests', { method: 'POST', body: new FormData(form) });
       submitted = true;
+      if (result?.request) result.request.wizard_step = 4;
       await onRequestCreated?.(result);
     } catch (error) {
       if (error.code === 'CLEARANCE_INCOMPLETE') {
