@@ -9,9 +9,7 @@ const READY_STAGES = new Set(['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR 
 const isReady = (request) => READY_STAGES.has(String(request.workflow_stage || '').toUpperCase());
 const FILTERS = [
   ['ALL', 'All'],
-  ['ONE_DAY', '1-Day Release Window · 9–11 AM / 2–4 PM'],
   ['PRE_CUTOFF', 'Pre-12:00 NN Cut-Off Batch'],
-  ['PEAK_TOR', 'Peak-Season TOR · 16–60 Days'],
   ['URGENT', 'Urgent Flagged'],
 ];
 
@@ -90,8 +88,7 @@ function localHourMinute(value) {
   return { weekday: values.weekday, minuteOfDay: Number(values.hour) * 60 + Number(values.minute) };
 }
 
-function matchesFilter(request, filter, peakSeason) {
-  if (filter === 'ONE_DAY') return /1 working day|same day/i.test(request.processing_days_label || '');
+function matchesFilter(request, filter) {
   if (filter === 'PRE_CUTOFF') {
     const local = localHourMinute(request.created_at);
     return !request.queued_for_next_day && local && !['Sat', 'Sun'].includes(local.weekday) && local.minuteOfDay <= 12 * 60;
@@ -112,7 +109,7 @@ function renderQueueRows(requests) {
     return '<tr data-registrar-row="' + escapeHtml(requestKey) + '" data-request-key="' + escapeHtml(requestKey) + '" data-request-id="' + escapeHtml(request.id ?? request.request_id ?? request.requestId ?? '') + '" data-request-tracking="' + escapeHtml(trackingCode) + '">' +
       '<td class="nowrap"><strong>' + escapeHtml(trackingCode) + '</strong><br>' + statusBadge(request.workflow_stage) + '</td>' +
       '<td><strong>' + escapeHtml(request.full_name) + '</strong><br><span class="account-label">' + escapeHtml(request.school_or_emp_id) + ' · ' + escapeHtml(request.program_level) + '</span></td>' +
-      '<td class="wide-cell">' + escapeHtml(request.document_name) + '<br><span class="account-label">' + escapeHtml(request.processing_days_label) + '</span></td>' +
+      '<td class="wide-cell">' + escapeHtml(request.document_name) + '</td>' +
       '<td class="nowrap">' + escapeHtml(formatDate(request.created_at)) + '</td>' +
       '<td>' + (request.clearance_hold ? statusBadge('HOLD') : request.payment_verified ? statusBadge('FOR PROCESSING') : statusBadge('IN QUEUE')) + '</td>' +
       '<td>' + (urgent ? statusBadge('URGENT') : '—') + '</td>' +
@@ -138,17 +135,15 @@ function renderFinalRows(records) {
 
 function render(container, data, activeFilter = 'ALL') {
   const requests = sortRequestsFifo((data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED'));
-  const peakSeason = Number(data.queueSettings?.peak_season_tor || 0) === 1;
-  const visibleRequests = requests.filter((request) => matchesFilter(request, activeFilter, peakSeason));
+  const visibleRequests = requests.filter((request) => matchesFilter(request, activeFilter));
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><div class="table-toolbar" role="group" aria-label="Queue filters">' +
       FILTERS.map(([key, label]) => '<button type="button" class="button ' + (activeFilter === key ? 'button-primary' : 'button-secondary') + ' button-small" aria-pressed="' + (activeFilter === key) + '" data-registrar-filter="' + key + '">' + label + '</button>').join('') +
     '</div>' +
-    '<div class="panel-header"><div><h2 class="panel-title">Document Processing</h2><p class="panel-description">Prepare documents, manage SLA and release windows, then issue the Claim Number and QR when ready for claim.</p></div><span class="role-pill">' + visibleRequests.length + ' records</span></div>' +
-    '<div class="table-wrap registrar-processing-wrap"><table class="data-table registrar-processing-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document / SLA</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>' +
-    '<div class="panel-body"><div class="queue-summary"><strong>Peak-season TOR:</strong> ' + (peakSeason ? '16–60 working days' : 'off · 15 working days') +
-    '<strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
+    '<div class="panel-header"><div><h2 class="panel-title">Document Processing</h2><p class="panel-description">Prepare documents and manage claim release windows. Documents are printable when ready for claim.</p></div><span class="role-pill">' + visibleRequests.length + ' records</span></div>' +
+    '<div class="table-wrap registrar-processing-wrap"><table class="data-table registrar-processing-table"><thead><tr><th scope="col">Tracking / Stage</th><th scope="col">Student</th><th scope="col">Document</th><th scope="col">Submitted</th><th scope="col">Queue</th><th scope="col">Priority</th><th scope="col">Release window</th><th scope="col">Urgency</th><th scope="col">Registrar actions</th></tr></thead><tbody>' + renderQueueRows(visibleRequests) + '</tbody></table></div>' +
+    '<div class="panel-body"><div class="queue-summary"><strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
 
   container.insertAdjacentHTML('beforeend', '<section class="panel" data-claim-panel><header class="panel-header"><div><h2 class="panel-title">Claims &amp; Release Counter</h2><p class="panel-description">Look up a ready claimant, verify their payment and clearances, prepare the document, then confirm release.</p></div></header><div class="panel-body"><form data-claim-form><label for="claim-code-input">Claim number or tracking / transaction code</label><div class="claim-verify-bar"><input id="claim-code-input" class="claim-search-input" data-claim-input autocomplete="off" placeholder="Type CLM-2026-0001 or CMDI-2026-000001"><button class="button button-primary" type="submit">Verify Claim</button><button class="button button-secondary" type="button" data-camera-scan>Scan with Camera</button></div></form><div data-camera-reader class="hidden"></div><p data-claim-message class="form-message" role="status" aria-live="polite"></p><div data-claim-result></div></div></section>');
   const finalRecords = renderFinalRows(sortRequestsFifo(data.queues?.finalClearanceSignOff || []));

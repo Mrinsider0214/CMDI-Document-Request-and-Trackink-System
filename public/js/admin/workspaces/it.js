@@ -35,18 +35,14 @@ function renderAudit(entries = []) {
 
 function render(container, workspace, accounts = [], audit = []) {
   const governance = workspace.systemGovernance || {};
-  const settings = governance.settings || { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: 0 };
-  const peak = Number(settings.peak_season_tor) === 1;
+  const settings = governance.settings || { cutoff_start: '08:30:00', cutoff_end: '12:00:00' };
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Cross-office clearance bottlenecks</h2><p class="panel-description">Counts by signatory and current clearance state.</p></div></header>' +
     renderBottlenecks(governance.bottlenecks) + '</section>' +
-    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">TOR turnaround settings</h2><p class="panel-description">Peak-season mode changes the displayed TOR timeline and Registrar filter.</p></div></header><div class="panel-body"><div class="metric-grid">' +
-    '<div class="metric-card"><span class="metric-value">15</span><span class="metric-label">Regular season · working days</span></div><div class="metric-card"><span class="metric-value">16–60</span><span class="metric-label">Peak season · working days</span></div><div class="metric-card"><span class="metric-value">₱135</span><span class="metric-label">Per page · same in either mode</span></div><div class="metric-card"><span class="metric-value">' + (peak ? 'Peak' : 'Regular') + '</span><span class="metric-label">Current display mode</span></div></div></div></section>' +
-    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Cut-off &amp; peak-season controls</h2><p class="panel-description">Changes take effect for server-side request evaluations.</p></div></header><div class="panel-body"><form id="settings-form" class="inline-form">' +
+    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Request cut-off controls</h2><p class="panel-description">Requests submitted outside this window are queued for the next working day.</p></div></header><div class="panel-body"><form id="settings-form" class="inline-form">' +
     '<div class="field"><label for="cutoff-start">Cut-off start</label><input id="cutoff-start" name="cutoff_start" type="time" value="' + escapeHtml(String(settings.cutoff_start).slice(0, 5)) + '" required></div>' +
     '<div class="field"><label for="cutoff-end">Cut-off end</label><input id="cutoff-end" name="cutoff_end" type="time" value="' + escapeHtml(String(settings.cutoff_end).slice(0, 5)) + '" required></div>' +
-    '<label class="checkbox-field"><input id="peak-season" name="peak_season_tor" type="checkbox"' + (peak ? ' checked' : '') + '> Peak-season TOR</label>' +
     '<button class="button button-primary" type="submit">Save settings</button></form><p class="panel-description">Current window: ' + escapeHtml(settings.cutoff_start) + '–' + escapeHtml(settings.cutoff_end) + ' Asia/Manila</p></div></section>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Staff RBAC directory</h2><p class="panel-description">Activate or deactivate access while keeping each account assigned to its existing role.</p></div><span class="role-pill">' + accounts.length + ' accounts</span></header>' +
     renderDirectory(accounts) + '</section>' +
@@ -70,7 +66,6 @@ function render(container, workspace, accounts = [], audit = []) {
       try {
         await apiRequest('/admin/settings', { method: 'PATCH', body: {
           cutoff_start: start + ':00', cutoff_end: end + ':00',
-          peak_season_tor: form.elements.peak_season_tor.checked,
         } });
         setNotice(container, 'System settings saved and recorded in the audit log.', 'success');
         await load(container);

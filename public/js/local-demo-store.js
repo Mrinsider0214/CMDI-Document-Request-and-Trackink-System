@@ -50,22 +50,22 @@ function seedState() {
     })),
   ];
   const catalog = [
-    ['CERT-COMPLETION', 'Certification (Completion / Enrollment)', '7 working days', 100, 'PER_PAGE', 0, 'BOTH', false],
-    ['REQUEST-LETTER', 'Request Letter (Form 137 / TOR from previous school)', '1 working day', 0, 'NONE', 0, 'BOTH', false],
-    ['UNITS-EARNED', 'Units Earned (Succeeding Request)', '7 working days', 135, 'PER_PAGE', 0, 'COLLEGE', false],
-    ['CAV-CERT', 'CAV: Requesting of Certification', '1 working day', 50, 'PER_PAGE', 0, 'COLLEGE', false],
-    ['CAV-CHED', 'CAV: Processing of Documents to CHED', '2 months (CHED processing)', 200, 'FLAT', 0, 'COLLEGE', false],
-    ['CAV-CTC', 'CAV: Certified True Copy Authentication', '1 working day', 20, 'PER_PAGE', 0, 'BOTH', false],
-    ['COR-SUCCEEDING', 'Certificate of Registration (COR, succeeding copy)', '2 working days', 135, 'PER_SEMESTER', 0, 'BOTH', false],
-    ['PHOTOCOPY-SUBMITTED', 'Photocopy of Submitted Documents', '1 working day', 20, 'PER_COPY', 0, 'BOTH', false],
-    ['GRADES-GWA', 'Copy of Grades / GWA (succeeding request / current semester)', '7 working days; 2nd request fee', 65, 'PER_SEMESTER', 0, 'COLLEGE', false],
-    ['HONORABLE-DISMISSAL', 'Honorable Dismissal / Transfer Credential', 'Same day with TOR', 65, 'PER_PAGE', 0, 'COLLEGE', false],
-    ['TOR', 'Transcript of Records (TOR)', '15 working days (Regular)', 135, 'PER_PAGE', 30, 'COLLEGE', true],
-    ['FORM-137', 'Form 137', '3 working days', 0, 'NONE', 0, 'SHS', false],
-    ['DIPLOMA-SUCCEEDING', 'Diploma (Succeeding Request)', 'Depends on availability', 500, 'FLAT', 0, 'BOTH', true],
-    ['GOOD-MORAL', 'Good Moral Certificate', '2 to 3 working days', 65, 'PER_PAGE', 30, 'BOTH', false],
-  ].map(([code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee, eligible_program, requires_clearance], index) => ({
-    id: index + 1, code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee,
+    ['CERT-COMPLETION', 'Certification (Completion / Enrollment)', 100, 'PER_PAGE', 0, 'BOTH', false],
+    ['REQUEST-LETTER', 'Request Letter (Form 137 / TOR from previous school)', 0, 'NONE', 0, 'BOTH', false],
+    ['UNITS-EARNED', 'Units Earned (Succeeding Request)', 135, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['CAV-CERT', 'CAV: Requesting of Certification', 50, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['CAV-CHED', 'CAV: Processing of Documents to CHED', 200, 'FLAT', 0, 'COLLEGE', false],
+    ['CAV-CTC', 'CAV: Certified True Copy Authentication', 20, 'PER_PAGE', 0, 'BOTH', false],
+    ['COR-SUCCEEDING', 'Certificate of Registration (COR, succeeding copy)', 135, 'PER_SEMESTER', 0, 'BOTH', false],
+    ['PHOTOCOPY-SUBMITTED', 'Photocopy of Submitted Documents', 20, 'PER_COPY', 0, 'BOTH', false],
+    ['GRADES-GWA', 'Copy of Grades / GWA (succeeding request / current semester)', 65, 'PER_SEMESTER', 0, 'COLLEGE', false],
+    ['HONORABLE-DISMISSAL', 'Honorable Dismissal / Transfer Credential', 65, 'PER_PAGE', 0, 'COLLEGE', false],
+    ['TOR', 'Transcript of Records (TOR)', 135, 'PER_PAGE', 30, 'COLLEGE', true],
+    ['FORM-137', 'Form 137', 0, 'NONE', 0, 'SHS', false],
+    ['DIPLOMA-SUCCEEDING', 'Diploma (Succeeding Request)', 500, 'FLAT', 0, 'BOTH', true],
+    ['GOOD-MORAL', 'Good Moral Certificate', 65, 'PER_PAGE', 30, 'BOTH', false],
+  ].map(([code, name, fee_amount, fee_unit, doc_stamp_fee, eligible_program, requires_clearance], index) => ({
+    id: index + 1, code, name, fee_amount, fee_unit, doc_stamp_fee,
     eligible_program, requires_clearance, processor_role: code === 'GOOD-MORAL' ? 'GUIDANCE' : 'REGISTRAR',
   }));
   return {
@@ -83,6 +83,7 @@ function readStore() {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
         let migrated = seedMissingDefaultStaff(parsed);
+        migrated = normalizeProcessingEstimates(parsed) || migrated;
         for (const user of parsed.users) {
           if (user.program_level === 'SHS' && !STUDENT_PROGRAMS.SHS.includes(user.strand_or_course)) {
             user.strand_or_course = user.strand_or_course === 'TVL-HE' ? 'TVL-HE-COOKERY' : 'STEM';
@@ -101,6 +102,16 @@ function readStore() {
   const seeded = seedState();
   writeStore(seeded);
   return seeded;
+}
+
+function normalizeProcessingEstimates(state) {
+  let changed = false;
+  for (const record of [...(state.catalog || []), ...(state.requests || [])]) {
+    for (const field of ['processing_days', 'processing_days_label', 'turnaround_days', 'turnaround_days_label', 'estimated_release_date']) {
+      if (Object.hasOwn(record, field)) { delete record[field]; changed = true; }
+    }
+  }
+  return changed;
 }
 
 function writeStore(state) {
@@ -203,8 +214,9 @@ export async function initializeSharedStore() {
       const remote = await fetchRemoteStore();
       if (validSharedState(remote)) {
         const addedDefaults = seedMissingDefaultStaff(remote);
+        const normalizedEstimates = normalizeProcessingEstimates(remote);
         localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-        if (addedDefaults) await writeRemoteNow(remote);
+        if (addedDefaults || normalizedEstimates) await writeRemoteNow(remote);
         remoteHydrated = true;
         return remote;
       }
@@ -228,8 +240,9 @@ export async function refreshSharedStore() {
   const remote = await fetchRemoteStore();
   if (!validSharedState(remote)) return false;
   const addedDefaults = seedMissingDefaultStaff(remote);
+  const normalizedEstimates = normalizeProcessingEstimates(remote);
   localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-  if (addedDefaults) await writeRemoteNow(remote);
+  if (addedDefaults || normalizedEstimates) await writeRemoteNow(remote);
   window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
   return true;
 }
@@ -445,7 +458,7 @@ function joinedRequests(state, user = null) {
         email: request.email || studentUser?.email, student_id: request.student_id || studentUser?.school_or_emp_id,
         user_id: request.user_id || studentUser?.id, cleared_signatories: clearances.filter((record) => record.status === 'CLEARED').length,
         program_level: studentUser?.program_level, document_name: document?.name, document_code: document?.code,
-        processing_days_label: document?.processing_days_label, doc_stamp_fee: document?.doc_stamp_fee,
+        doc_stamp_fee: document?.doc_stamp_fee,
         requires_clearance: document?.requires_clearance, clearance_complete: clearanceComplete,
         clearance_hold: clearanceHold };
     }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -1023,9 +1036,9 @@ function dispatch(portal, path, method, body, token) {
     const { state, user } = currentUser('student', token);
     if (normalizedPath === '/student/dashboard' && method === 'GET') return studentDashboard(state, user);
     if (normalizedPath === '/documents' && method === 'GET') {
-      const documents = state.catalog.filter((item) => item.eligible_program === 'BOTH' || item.eligible_program === user.program_level).map((item) => ({ ...item,
-        processing_days_label: item.code === 'TOR' && state.settings.peak_season_tor ? '16–60 working days (Peak Season)' : item.processing_days_label }));
-      return { documents, peakSeasonTor: Boolean(state.settings.peak_season_tor) };
+      const documents = state.catalog.filter((item) => item.eligible_program === 'BOTH' || item.eligible_program === user.program_level)
+        .map(({ processing_days_label, processing_days, turnaround_days, ...item }) => item);
+      return { documents };
     }
     if (normalizedPath === '/student/requests' && method === 'POST') return createStudentRequest(state, user, body);
     if (normalizedPath === '/student/requests/draft' && method === 'POST') return startStudentDraft(state, user, body);

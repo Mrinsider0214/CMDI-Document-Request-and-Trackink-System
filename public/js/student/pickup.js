@@ -32,7 +32,7 @@ function renderCard(request) {
     element('span', '', 'Quantity: ' + (request.quantity || 1)),
     element('span', '', 'Total: ' + money(request.computed_total_fee)),
     element('span', '', 'Claiming: ' + (request.claiming_mode === 'REPRESENTATIVE' ? 'Authorized Representative' : 'Claiming Personally')),
-    element('span', '', 'Estimated turnaround: ' + (request.processing_days_label || 'Contact the Registrar for an estimate.')),
+    element('span', '', 'Printable when ready for claim'),
   );
   card.append(heading, meta);
   const sync = element('button', 'button button-secondary button-small pickup-sync', 'Refresh / Sync Status');
@@ -61,7 +61,7 @@ function renderCard(request) {
   } else if (status === 'RELEASED') {
     card.append(element('p', 'pickup-status-banner', 'RELEASED · This document was released' + (request.released_at ? ' on ' + new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(request.released_at)) : '') + '.'));
   } else {
-    card.append(element('p', 'pickup-status-banner', status === 'HOLD' ? 'One or more signatories have an active hold or pending clearance.' : 'Your document is in the Registrar queue. The pickup pass will appear here when marked Ready for Claim.'));
+    card.append(element('p', 'pickup-status-banner', status === 'HOLD' ? 'One or more signatories have an active hold or pending clearance.' : 'Your document will be prepared for printing when it is ready for claim. The pickup pass will appear here at that time.'));
   }
   return card;
 }

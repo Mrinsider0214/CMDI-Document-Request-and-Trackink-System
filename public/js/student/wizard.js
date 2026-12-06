@@ -110,7 +110,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       [fee.noFee ? 'Base fee · No fee specified' : 'Base fee', fee.noFee ? 'No fee specified' : money(fee.base)],
       ['Documentary stamp · once per request', fee.stamp ? money(fee.stamp) : 'Not applicable'],
       ['Estimated total', money(fee.total)],
-      ['Turnaround', container.processing_days_label],
+      ['Document status', 'Printable when ready for claim'],
     ];
     for (const [label, value] of lines) {
       const row = document.createElement('div');
@@ -269,7 +269,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   try {
     const data = await apiRequest('/documents');
     catalog = data.documents || [];
-    for (const item of catalog) select.add(new Option(item.name + ' · ' + item.processing_days_label, String(item.id)));
+    for (const item of catalog) select.add(new Option(item.name, String(item.id)));
     state.classList.add('hidden');
     form.classList.remove('hidden');
     renderEstimate();
