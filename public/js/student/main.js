@@ -29,7 +29,7 @@ function updateRequestEntryVisibility() {
   });
 }
 
-function switchTab(name, focusButton = false) {
+function switchTab(name, focusButton = false, resetRequest = false) {
   if (!['overview', 'clearance', 'request', 'pickup'].includes(name)) return;
   activeTab = name;
   document.querySelectorAll('[data-tab]').forEach((button) => {
@@ -43,7 +43,11 @@ function switchTab(name, focusButton = false) {
   });
   if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || []);
   if (name === 'pickup' && snapshot) renderPickup(snapshot.requests || []);
-  if (name === 'request') ensureWizard();
+  if (name === 'request') {
+    ensureWizard().then((wizard) => {
+      if (resetRequest) wizard?.resetDraft();
+    });
+  }
 }
 
 async function proceedToWizardPayment() {
@@ -54,7 +58,7 @@ async function proceedToWizardPayment() {
 
 function wireTabs() {
   document.querySelectorAll('[data-tab]').forEach((button) => {
-    button.addEventListener('click', () => switchTab(button.dataset.tab));
+    button.addEventListener('click', () => switchTab(button.dataset.tab, false, button.dataset.tab === 'request'));
     button.addEventListener('keydown', (event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
@@ -63,11 +67,15 @@ function wireTabs() {
       const nextIndex = event.key === 'Home' ? 0
         : event.key === 'End' ? tabs.length - 1
           : (current + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-      switchTab(tabs[nextIndex].dataset.tab, true);
+      const nextTab = tabs[nextIndex].dataset.tab;
+      switchTab(nextTab, true, nextTab === 'request');
     });
   });
   document.querySelectorAll('[data-open-tab]').forEach((button) => {
-    button.addEventListener('click', () => switchTab(button.dataset.openTab, true));
+    button.addEventListener('click', () => {
+      const tab = button.dataset.openTab;
+      switchTab(tab, true, tab === 'request');
+    });
   });
   document.getElementById('request-list')?.addEventListener('click', (event) => {
     if (event.target.closest('[data-open-tab="pickup"]')) switchTab('pickup', true);

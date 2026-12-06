@@ -229,6 +229,8 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     form.reset();
     select.value = '';
     quantity.value = '1';
+    setMessage('');
+    clearClearanceWarning();
     representativeUploads.classList.add('hidden');
     ['auth-letter', 'representative-id', 'student-id'].forEach((id) => {
       documentObject(id).required = false;
@@ -236,6 +238,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     documentObject('wizard-state').className = 'loading-state hidden';
     documentObject('wizard-state').textContent = '';
     documentObject('payment-slip').replaceChildren();
+    documentObject('fee-summary').replaceChildren();
     form.classList.remove('hidden');
     submitted = false;
     showStep(1);
