@@ -3,6 +3,7 @@ import { getSessionUser } from './api.js';
 
 const CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 let lastDashboardData = null;
+let clearanceNotificationsExpanded = false;
 
 const STAGES = [
   ['SUBMITTED', 'Submitted'],
@@ -97,8 +98,14 @@ function bindNotificationControls(summary) {
   if (summary.dataset.notificationsBound) return;
   summary.dataset.notificationsBound = 'true';
   summary.addEventListener('click', (event) => {
+    const panelToggle = event.target.closest('[data-clearance-notice-toggle]');
     const markAll = event.target.closest('[data-mark-all-read]');
     const toggle = event.target.closest('[data-notification-toggle]');
+    if (panelToggle) {
+      clearanceNotificationsExpanded = !clearanceNotificationsExpanded;
+      renderDashboard(lastDashboardData, { preserveNotificationExpansion: true });
+      return;
+    }
     if (!markAll && !toggle) return;
     const student = getSessionUser();
     if (!student?.id || !lastDashboardData) return;
@@ -113,7 +120,7 @@ function bindNotificationControls(summary) {
     }
     allState[String(student.id)] = accountState;
     writeNotificationState(allState);
-    renderDashboard(lastDashboardData);
+    renderDashboard(lastDashboardData, { preserveNotificationExpansion: true });
   });
 }
 
@@ -148,7 +155,8 @@ export function updateManilaClock() {
   }).format(new Date()) + ' · Manila time';
 }
 
-export function renderDashboard(data) {
+export function renderDashboard(data, { preserveNotificationExpansion = false } = {}) {
+  if (!preserveNotificationExpansion) clearanceNotificationsExpanded = false;
   lastDashboardData = data;
   renderCutoffBanner(data.cutoff || {});
   const overviewState = document.getElementById('overview-state');
@@ -197,11 +205,12 @@ export function renderDashboard(data) {
   const accountReadStates = allReadStates[String(student?.id || '')] || {};
   const unreadCount = clearedRecords.filter((record) => !accountReadStates[notificationId(record)]).length;
   const clearanceNotice = (clearedRecords.length ?
-    '<section class="clearance-notice' + (unreadCount ? ' has-unread' : ' is-muted') + '" aria-label="Clearance approval notifications">' +
-      '<div class="clearance-notice-heading"><div><strong>Clearance approvals</strong><span class="notification-count' + (unreadCount ? '' : ' is-zero') + '" aria-label="' + unreadCount + ' unread notifications">' + unreadCount + ' Unread</span></div>' +
+    '<section class="clearance-notice' + (unreadCount ? ' has-unread' : ' is-muted') + (clearanceNotificationsExpanded ? ' is-expanded' : '') + '" aria-label="Clearance approval notifications">' +
+      '<div class="clearance-notice-heading"><div><strong>Clearance approvals</strong><span class="notification-count' + (unreadCount ? '' : ' is-zero') + '" aria-label="' + unreadCount + ' unread notifications">' + unreadCount + ' Unread</span></div><div class="clearance-notice-actions">' +
       (unreadCount ? '<button class="button button-secondary button-small" type="button" data-mark-all-read>Mark All as Read</button>' : '') + '</div>' +
-      (clearanceCount === 7 ? '<div class="clearance-notice-complete" role="status"><strong>All 7 of 7 signatories have cleared your record.</strong><span>TOR and Diploma requests are now unlocked.</span></div>' : '') +
-      '<ul class="clearance-updates" aria-label="Signatory clearance approvals">' + clearedRecords.map((record) => {
+      '<button class="clearance-notice-toggle" type="button" data-clearance-notice-toggle aria-label="' + (clearanceNotificationsExpanded ? 'Collapse' : 'Expand') + ' clearance approval notifications" aria-expanded="' + clearanceNotificationsExpanded + '">' + (clearanceNotificationsExpanded ? '&#9652;' : '&#9662;') + '</button></div>' +
+      (clearanceCount === 7 ? '<div class="clearance-notice-complete"' + (clearanceNotificationsExpanded ? '' : ' hidden') + ' role="status"><strong>All 7 of 7 signatories have cleared your record.</strong><span>TOR and Diploma requests are now unlocked.</span></div>' : '') +
+      '<ul class="clearance-updates"' + (clearanceNotificationsExpanded ? '' : ' hidden') + ' aria-label="Signatory clearance approvals">' + clearedRecords.map((record) => {
         const id = notificationId(record);
         const isRead = Boolean(accountReadStates[id]);
         return '<li class="clearance-update' + (isRead ? ' is-read' : ' is-unread') + '">' +

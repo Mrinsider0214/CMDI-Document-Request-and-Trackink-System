@@ -122,8 +122,12 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .clearance-notice-complete { padding: var(--space-4); border-color: #67a978; background: #e7f5ea; font-size: var(--text-base); }
 .clearance-updates { display: grid; gap: .3rem; margin: 0; padding-left: 1.2rem; font-size: var(--text-sm); }
 .clearance-notice { gap: var(--space-3); }
-.clearance-notice-heading, .clearance-notice-heading > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.clearance-notice-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.clearance-notice-heading > div { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); }
 .clearance-notice-heading > div { justify-content: flex-start; flex-wrap: wrap; }
+.clearance-notice-actions { margin-left: auto; }
+.clearance-notice-toggle { display: inline-grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid #79a986; border-radius: var(--radius-sm); background: white; color: #14532d; font-size: 1.25rem; font-weight: 800; line-height: 1; cursor: pointer; }
+.clearance-notice [hidden] { display: none !important; }
 .notification-count, .notification-new { display: inline-flex; align-items: center; border-radius: var(--radius-pill); font-size: var(--text-xs); font-weight: 850; white-space: nowrap; }
 .notification-count { padding: .2rem .55rem; background: #14532d; color: white; }
 .notification-count.is-zero { background: #e8edf0; color: var(--color-slate-600); }
@@ -137,7 +141,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .clearance-notice-complete { display: grid; gap: .2rem; margin: 0; padding: var(--space-3); border: 1px solid #67a978; border-radius: var(--radius-sm); background: #e7f5ea; color: #14532d; font-size: var(--text-sm); }
 @media (max-width: 34rem) {
   .clearance-update { align-items: flex-start; flex-direction: column; }
-  .clearance-notice-heading { align-items: flex-start; flex-direction: column; }
+  .clearance-notice-heading { align-items: center; flex-direction: row; }
 }
 .clearance-remarks { padding: var(--space-3); border-left: 3px solid var(--color-crimson-700); background: #fff7f7; color: var(--color-crimson-800); }
 .clearance-proceed-actions { display: grid; justify-items: end; gap: var(--space-2); margin-top: var(--space-4); }
