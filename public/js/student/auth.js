@@ -104,32 +104,42 @@ export function initAuth(onAuthenticated) {
     register: configureEmailValidation('register-email', 'register-email-error'),
   };
 
-  document.querySelectorAll('[data-auth-switch]').forEach((button) => {
-    button.addEventListener('click', () => switchView(button.dataset.authSwitch));
+  // Delegate auth controls so replacing or re-rendering form markup does not
+  // leave newly created buttons and forms without handlers.
+  authView.addEventListener('click', (event) => {
+    const toggle = event.target.closest('[data-password-toggle]');
+    if (toggle && authView.contains(toggle)) {
+      event.preventDefault();
+      togglePassword(toggle);
+      return;
+    }
+    const switchButton = event.target.closest('[data-auth-switch]');
+    if (switchButton && authView.contains(switchButton)) switchView(switchButton.dataset.authSwitch);
   });
-  document.querySelectorAll('[data-password-toggle]').forEach((button) => {
-    const inputId = button.dataset.passwordToggle;
-    const input = inputId ? document.getElementById(inputId) : null;
+  authView.querySelectorAll('[data-password-toggle]').forEach((button) => {
+    const input = document.getElementById(button.dataset.passwordToggle);
     if (input) input.type = 'password';
     button.textContent = 'Show';
     button.setAttribute('aria-pressed', 'false');
-    button.addEventListener('click', () => togglePassword(button));
   });
-  document.getElementById('program-level').addEventListener('change', updateProgramOptions);
+  document.getElementById('program-level')?.addEventListener('change', updateProgramOptions);
 
-  document.getElementById('login-form').addEventListener('submit', async (event) => {
+  authView.addEventListener('submit', async (event) => {
+    if (event.target.id !== 'login-form' && event.target.id !== 'register-form') return;
     event.preventDefault();
-    const form = event.currentTarget;
-    const email = document.getElementById('login-email');
-    const password = document.getElementById('login-password');
+    const isLogin = event.target.id === 'login-form';
+    if (!isLogin) return handleRegistrationSubmit(event.target);
+    const loginForm = event.target;
+    const email = loginForm.querySelector('#login-email');
+    const password = loginForm.querySelector('#login-password');
     if (!email || !password) {
       setMessage('login-message', 'The sign-in form could not be loaded. Please refresh and try again.');
       return;
     }
-    const credentials = { email: email.value.trim(), password: password.value.trim() };
+    const credentials = { email: email.value.trim(), password: password.value };
     email.value = credentials.email;
-    if (!emailValidators.login() || !form.reportValidity()) return;
-    const submit = form.querySelector('[type="submit"]');
+    if (!emailValidators.login() || !loginForm.reportValidity()) return;
+    const submit = loginForm.querySelector('[type="submit"]');
     if (submit) submit.disabled = true;
     setMessage('login-message', 'Signing in…', 'info');
     try {
@@ -145,9 +155,7 @@ export function initAuth(onAuthenticated) {
     }
   });
 
-  document.getElementById('register-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
+  async function handleRegistrationSubmit(form) {
     const emailValid = emailValidators.register();
     const password = document.getElementById('register-password');
     const confirmation = document.getElementById('confirm-password');
@@ -175,7 +183,7 @@ export function initAuth(onAuthenticated) {
     } finally {
       submit.disabled = false;
     }
-  });
+  }
 
   document.getElementById('sign-out').addEventListener('click', () => logout('signed-out'));
 

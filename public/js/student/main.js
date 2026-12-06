@@ -229,6 +229,9 @@ function startLiveUpdates() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Bind sign-in and registration before dashboard setup. An error in an
+  // unrelated dashboard widget must not leave the auth forms unhandled.
+  initAuth(enterDashboard);
   initClearance({
     getClearances: () => snapshot?.clearances || [],
     getActiveRequest: activeStudentRequest,
@@ -259,7 +262,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   window.addEventListener('focus', syncVisibleDashboard);
   document.addEventListener('visibilitychange', syncVisibleDashboard);
-  initAuth(enterDashboard);
   let hydratedStudentId = null;
   // Clear cached views before another account's dashboard is hydrated.
   window.addEventListener('cmdi:student-account-hydrating', (event) => {
