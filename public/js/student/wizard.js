@@ -79,10 +79,15 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   function resolveWizardStep(request) {
     if (!request) return 1;
     const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+    // A draft can have PAYMENT_VERIFICATION as its placeholder workflow stage
+    // for Tier 3 documents. It is still at payment until payment is submitted.
+    if (request.is_draft || request.clearance_session) {
+      if (request.clearance_tier === 'NONE' || requestClearanceComplete(request)) return 3;
+      return 2;
+    }
     if (request.payment_submitted || request.payment_submitted_at || request.payment_proof_ref || request.payment_proof
       || ['PENDING_VERIFICATION', 'PENDING_PAYMENT_VERIFICATION', 'PAYMENT_VERIFICATION', 'VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase())
       || ['PAYMENT_VERIFICATION', 'PROCESSING', 'READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'RELEASED'].includes(stage)) return 4;
-    if (request.is_draft || request.clearance_session) return 1;
     if (request.clearance_tier === 'NONE' || requestClearanceComplete(request)) return 3;
     return 2;
   }

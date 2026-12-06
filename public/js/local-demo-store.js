@@ -666,19 +666,34 @@ function startStudentDraft(state, user, body) {
 }
 
 function submitStudentPayment(state, user, body) {
-  const request = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
-  if (!request) throw new LocalRuleError('Start a document request before submitting payment.', 409, 'REQUEST_DRAFT_NOT_FOUND');
+  let request = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  const documentId = Number(getField(body, 'document_id'));
+  const document = state.catalog.find((entry) => entry.id === documentId);
+  if (!document) throw new LocalRuleError('Choose a valid document before submitting payment.', 404, 'DOCUMENT_NOT_FOUND');
+  if (document.eligible_program !== 'BOTH' && document.eligible_program !== user.program_level) throw new LocalRuleError('This document is not available for your program.', 403, 'DOCUMENT_NOT_ELIGIBLE');
+  const tier = document.clearance_tier || clearanceTier(document);
+  const required = document.required_signatories || requiredSignatories(tier);
+  const clearanceRecords = userClearances(state, user.id, request?.id ?? null);
+  const blockers = required.filter((role) => !clearanceRecords.some((record) => record.signatory_role === role && record.status === 'CLEARED'));
+  if (blockers.length) throw new LocalRuleError('All required signatories must be cleared before submitting payment.', 422, 'CLEARANCE_INCOMPLETE', blockers.map((signatoryRole) => ({ signatoryRole, status: clearanceRecords.find((record) => record.signatory_role === signatoryRole)?.status || 'PENDING' })));
   const paymentMethod = String(getField(body, 'payment_method') || '').trim().toUpperCase();
   const paymentReference = String(getField(body, 'payment_reference') || '').trim();
   const paymentProof = readUpload(body, 'payment_proof', true);
   const amountPaid = Number(getField(body, 'amount_paid'));
-  const document = state.catalog.find((entry) => entry.id === request.document_id);
-  const expected = calculateFee(document, getField(body, 'quantity') || request.quantity).total;
+  const expected = calculateFee(document, getField(body, 'quantity') || request?.quantity || 1).total;
   if (!['CASHIER', 'BANK_TRANSFER', 'GCASH', 'OTHER'].includes(paymentMethod)) throw new LocalRuleError('Choose a valid payment method.', 400, 'INVALID_PAYMENT_METHOD');
   if (!paymentReference || paymentReference.length > 120) throw new LocalRuleError('Enter a valid payment reference number.', 400, 'INVALID_PAYMENT_REFERENCE');
   if (!Number.isFinite(amountPaid) || amountPaid < 0 || Math.round(amountPaid * 100) !== Math.round(expected * 100)) throw new LocalRuleError('Amount paid must match the computed request total.', 422, 'PAYMENT_AMOUNT_MISMATCH');
   if (!['true', '1', true].includes(getField(body, 'non_refundable_acknowledged'))) throw new LocalRuleError('Confirm the non-refundable fee policy before submitting.', 400, 'NON_REFUNDABLE_ACKNOWLEDGMENT_REQUIRED');
+  if (!request) {
+    startStudentDraft(state, user, { document_id: documentId });
+    request = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  }
+  if (request.document_id !== document.id) throw new LocalRuleError('The selected document does not match the active request.', 409, 'REQUEST_DOCUMENT_MISMATCH');
   Object.assign(request, {
+    clearance_tier: tier, required_signatories: [...required], document_id: document.id,
+    quantity: calculateFee(document, getField(body, 'quantity') || request.quantity || 1).quantity,
+    computed_total_fee: expected, purpose: String(getField(body, 'purpose') || '').trim().slice(0, 300),
     payment_method: paymentMethod, payment_reference: paymentReference, payment_proof_ref: paymentProof,
     amount_paid: Number(amountPaid.toFixed(2)), payment_submitted: true, payment_submitted_at: new Date().toISOString(),
     payment_status: 'PENDING_VERIFICATION', status: 'Payment Submitted', workflow_stage: 'PAYMENT_VERIFICATION', wizard_step: 4,
