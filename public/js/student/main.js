@@ -54,7 +54,7 @@ function switchTab(name, focusButton = false, resetRequest = false) {
   document.querySelectorAll('.dashboard-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.id !== 'panel-' + name);
   });
-  if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || []);
+  if (name === 'clearance' && snapshot) renderClearance(snapshot.clearances || [], activeStudentRequest());
   if (name === 'pickup' && snapshot) renderPickup(snapshot.requests || []);
   if (name === 'request') {
     ensureWizard().then((wizard) => {
@@ -183,7 +183,7 @@ function applySnapshot(data) {
   snapshot = data;
   updateRequestEntryVisibility();
   renderDashboard(data);
-  renderClearance(data.clearances || []);
+  renderClearance(data.clearances || [], activeStudentRequest());
   renderPickup(data.requests || []);
   wizardPromise?.then((wizard) => {
     wizard?.refreshClearances();
@@ -233,6 +233,7 @@ function startLiveUpdates() {
 document.addEventListener('DOMContentLoaded', () => {
   initClearance({
     getClearances: () => snapshot?.clearances || [],
+    getActiveRequest: activeStudentRequest,
     onProceed: proceedToWizardPayment,
   });
   wireTabs();

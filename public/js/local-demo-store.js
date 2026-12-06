@@ -10,6 +10,17 @@ const STAFF_ROLES = Object.freeze([
   'Cashier / Finance', 'Program Head', 'Registrar', 'I.T.',
 ]);
 const SIGNATORIES = Object.freeze(STAFF_ROLES.slice(0, 7));
+const FULL_SIGNATORIES = Object.freeze([...SIGNATORIES]);
+const DIPLOMA_SIGNATORIES = Object.freeze(['Cashier / Finance', 'Registrar']);
+function clearanceTier(document) {
+  const label = `${document?.code || ''} ${document?.name || ''}`.toUpperCase();
+  if (/\bTOR\b|TRANSCRIPT OF RECORDS|FORM\s*137/.test(label)) return 'FULL';
+  if (/DIPLOMA/.test(label)) return 'DIPLOMA';
+  return 'NONE';
+}
+function requiredSignatories(tier) {
+  return tier === 'FULL' ? [...FULL_SIGNATORIES] : tier === 'DIPLOMA' ? [...DIPLOMA_SIGNATORIES] : [];
+}
 const STUDENT_PROGRAMS = Object.freeze({
   SHS: Object.freeze(['TVL-ICT', 'TVL-HE-COOKERY', 'TVL-HE-TOURISM', 'ABM', 'HUMSS', 'STEM']),
   COLLEGE: Object.freeze(['BSIS', 'BSE', 'BSA', 'BST', 'BSCrim', 'BSAIS']),
@@ -64,10 +75,14 @@ function seedState() {
     ['FORM-137', 'Form 137', 0, 'NONE', 0, 'SHS', false],
     ['DIPLOMA-SUCCEEDING', 'Diploma (Succeeding Request)', 500, 'FLAT', 0, 'BOTH', true],
     ['GOOD-MORAL', 'Good Moral Certificate', 65, 'PER_PAGE', 30, 'BOTH', false],
-  ].map(([code, name, fee_amount, fee_unit, doc_stamp_fee, eligible_program, requires_clearance], index) => ({
-    id: index + 1, code, name, fee_amount, fee_unit, doc_stamp_fee,
-    eligible_program, requires_clearance, processor_role: code === 'GOOD-MORAL' ? 'GUIDANCE' : 'REGISTRAR',
-  }));
+  ].map(([code, name, fee_amount, fee_unit, doc_stamp_fee, eligible_program, requires_clearance], index) => {
+    const clearance_tier = clearanceTier({ code, name });
+    return {
+      id: index + 1, code, name, fee_amount, fee_unit, doc_stamp_fee,
+      eligible_program, requires_clearance: clearance_tier !== 'NONE', clearance_tier,
+      required_signatories: requiredSignatories(clearance_tier), processor_role: code === 'GOOD-MORAL' ? 'GUIDANCE' : 'REGISTRAR',
+    };
+  });
   return {
     version: 1,
     settings: { cutoff_start: '08:30:00', cutoff_end: '12:00:00', peak_season_tor: false, non_working_days: [] },
@@ -84,6 +99,7 @@ function readStore() {
       if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
         let migrated = seedMissingDefaultStaff(parsed);
         migrated = normalizeProcessingEstimates(parsed) || migrated;
+        migrated = normalizeClearanceTiers(parsed) || migrated;
         for (const user of parsed.users) {
           if (user.program_level === 'SHS' && !STUDENT_PROGRAMS.SHS.includes(user.strand_or_course)) {
             user.strand_or_course = user.strand_or_course === 'TVL-HE' ? 'TVL-HE-COOKERY' : 'STEM';
@@ -110,6 +126,24 @@ function normalizeProcessingEstimates(state) {
     for (const field of ['processing_days', 'processing_days_label', 'turnaround_days', 'turnaround_days_label', 'estimated_release_date']) {
       if (Object.hasOwn(record, field)) { delete record[field]; changed = true; }
     }
+  }
+  return changed;
+}
+
+function normalizeClearanceTiers(state) {
+  let changed = false;
+  for (const document of state.catalog || []) {
+    const tier = clearanceTier(document);
+    const roles = requiredSignatories(tier);
+    if (document.clearance_tier !== tier || JSON.stringify(document.required_signatories) !== JSON.stringify(roles) || document.requires_clearance !== (tier !== 'NONE')) changed = true;
+    Object.assign(document, { clearance_tier: tier, required_signatories: roles, requires_clearance: tier !== 'NONE' });
+  }
+  for (const request of state.requests || []) {
+    const document = state.catalog.find((item) => Number(item.id) === Number(request.document_id));
+    if (!document) continue;
+    if (request.clearance_tier !== document.clearance_tier || JSON.stringify(request.required_signatories) !== JSON.stringify(document.required_signatories)) changed = true;
+    request.clearance_tier = document.clearance_tier;
+    request.required_signatories = [...document.required_signatories];
   }
   return changed;
 }
@@ -215,8 +249,9 @@ export async function initializeSharedStore() {
       if (validSharedState(remote)) {
         const addedDefaults = seedMissingDefaultStaff(remote);
         const normalizedEstimates = normalizeProcessingEstimates(remote);
+        const normalizedTiers = normalizeClearanceTiers(remote);
         localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-        if (addedDefaults || normalizedEstimates) await writeRemoteNow(remote);
+        if (addedDefaults || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
         remoteHydrated = true;
         return remote;
       }
@@ -241,8 +276,9 @@ export async function refreshSharedStore() {
   if (!validSharedState(remote)) return false;
   const addedDefaults = seedMissingDefaultStaff(remote);
   const normalizedEstimates = normalizeProcessingEstimates(remote);
+  const normalizedTiers = normalizeClearanceTiers(remote);
   localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-  if (addedDefaults || normalizedEstimates) await writeRemoteNow(remote);
+  if (addedDefaults || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
   window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
   return true;
 }
@@ -416,9 +452,16 @@ function evaluateCutoff(settings, now = new Date()) {
   return { status: queued ? 'QUEUED_NEXT_DAY' : 'OPEN', reason, nextWorkingDay: queued ? nextWorkingDay(parts, nonWorkingDays) : null, timeZone: 'Asia/Manila', cutoffStart: settings.cutoff_start, cutoffEnd: settings.cutoff_end };
 }
 
-function userClearances(state, userId) {
-  return state.clearances.filter((record) => record.student_user_id === userId)
+function userClearances(state, userId, requestId = null) {
+  return state.clearances.filter((record) => record.student_user_id === userId && (requestId === null || record.request_id === requestId || record.request_id == null))
     .sort((a, b) => SIGNATORIES.indexOf(a.signatory_role) - SIGNATORIES.indexOf(b.signatory_role));
+}
+
+function requestClearanceComplete(state, request) {
+  const document = state.catalog.find((item) => Number(item.id) === Number(request.document_id));
+  const required = request.required_signatories || document?.required_signatories || requiredSignatories(request.clearance_tier || document?.clearance_tier);
+  const records = userClearances(state, request.student_user_id, request.id);
+  return required.every((role) => records.some((record) => record.signatory_role === role && record.status === 'CLEARED'));
 }
 
 function normalizedIdentity(value) { return String(value ?? '').trim().toLowerCase(); }
@@ -436,8 +479,9 @@ function isCancelled(request) {
     || ['CANCELLED', 'CANCELED'].includes(String(request.workflow_stage || '').trim().toUpperCase().replaceAll(' ', '_'));
 }
 
-function clearanceQueueIsActive(state, studentUserId) {
+function clearanceQueueIsActive(state, studentUserId, requestId = null) {
   const requests = state.requests.filter((request) => request.student_user_id === studentUserId
+    && (requestId === null || request.id === requestId || requestId == null)
     && request.document_id && state.catalog.some((document) => document.id === Number(request.document_id)));
   return requests.some((request) => !isCancelled(request)
     && String(request.workflow_stage || '').trim().toUpperCase() !== 'RELEASED');
@@ -448,8 +492,10 @@ function joinedRequests(state, user = null) {
     .map((request) => {
       const studentUser = state.users.find((entry) => entry.id === request.student_user_id || requestBelongsToUser(request, entry));
       const document = state.catalog.find((entry) => entry.id === request.document_id);
-      const clearances = userClearances(state, studentUser?.id ?? request.student_user_id);
-      const clearanceComplete = clearances.length === 7 && clearances.every((record) => record.status === 'CLEARED');
+      const tier = request.clearance_tier || document?.clearance_tier || clearanceTier(document);
+      const required = request.required_signatories || document?.required_signatories || requiredSignatories(tier);
+      const clearances = userClearances(state, studentUser?.id ?? request.student_user_id, request.id);
+      const clearanceComplete = required.length === 0 || (required.every((role) => clearances.some((record) => record.signatory_role === role && record.status === 'CLEARED')));
       const clearanceHold = clearances.some((record) => ['ON HOLD', 'HOLD', 'PENDING'].includes(String(record.status || '').toUpperCase()));
       if (clearanceComplete) request.queued_for_next_day = false;
       if (['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase())) request.payment_verified = true;
@@ -459,7 +505,7 @@ function joinedRequests(state, user = null) {
         user_id: request.user_id || studentUser?.id, cleared_signatories: clearances.filter((record) => record.status === 'CLEARED').length,
         program_level: studentUser?.program_level, document_name: document?.name, document_code: document?.code,
         doc_stamp_fee: document?.doc_stamp_fee,
-        requires_clearance: document?.requires_clearance, clearance_complete: clearanceComplete,
+        requires_clearance: required.length > 0, clearance_tier: tier, required_signatories: required, clearance_total: required.length, clearance_complete: clearanceComplete,
         clearance_hold: clearanceHold };
     }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
@@ -484,11 +530,12 @@ function sortRequestsFifo(records) {
 function studentDashboard(state, user) {
   const realRequests = joinedRequests(state, user).filter((request) => request.document_id && state.catalog.some((document) => document.id === Number(request.document_id)));
   const requests = realRequests;
-  const clearances = requests.length ? userClearances(state, user.id) : [];
+  const activeRequest = requests.find((request) => !isCancelled(request) && request.workflow_stage !== 'RELEASED');
+  const clearances = activeRequest ? userClearances(state, user.id, activeRequest.id) : [];
   const cleared = clearances.filter((record) => record.status === 'CLEARED').length;
   return {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
-    clearanceProgress: { cleared, total: 7 },
+    clearanceProgress: { cleared, total: activeRequest?.clearance_total || 0 },
     kpis: {
       activeRequests: requests.filter((request) => !isCancelled(request) && !['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM', 'RELEASED'].includes(String(request.workflow_stage || '').toUpperCase())).length,
       readyForPickup: requests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)).length,
@@ -532,10 +579,14 @@ function createStudentRequest(state, user, body) {
   const document = state.catalog.find((item) => item.id === documentId);
   if (!document) throw new LocalRuleError('Choose a valid document.', 404, 'DOCUMENT_NOT_FOUND');
   if (document.eligible_program !== 'BOTH' && document.eligible_program !== user.program_level) throw new LocalRuleError('This document is not available for your program.', 403, 'DOCUMENT_NOT_ELIGIBLE');
-  if (document.requires_clearance) {
-    const blockers = userClearances(state, user.id).filter((record) => record.status !== 'CLEARED')
+  const tier = document.clearance_tier || clearanceTier(document);
+  const required = document.required_signatories || requiredSignatories(tier);
+  const clearanceDraft = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
+  if (required.length) {
+    const currentClearances = userClearances(state, user.id, clearanceDraft?.id ?? null);
+    const blockers = currentClearances.filter((record) => required.includes(record.signatory_role) && record.status !== 'CLEARED')
       .map((record) => ({ signatoryRole: record.signatory_role, status: record.status, remarks: record.remarks }));
-    if (blockers.length !== 0 || userClearances(state, user.id).length !== 7) throw new LocalRuleError('All seven signatories must be cleared before requesting this document.', 422, 'CLEARANCE_INCOMPLETE', blockers);
+    if (blockers.length !== 0 || required.some((role) => !currentClearances.some((record) => record.signatory_role === role))) throw new LocalRuleError('All required signatories must be cleared before requesting this document.', 422, 'CLEARANCE_INCOMPLETE', blockers);
   }
   if (!['true', '1', true].includes(getField(body, 'non_refundable_acknowledged'))) throw new LocalRuleError('Confirm the non-refundable fee policy before submitting.', 400, 'NON_REFUNDABLE_ACKNOWLEDGMENT_REQUIRED');
   const claimingMode = getField(body, 'claiming_mode');
@@ -560,6 +611,7 @@ function createStudentRequest(state, user, body) {
   const request = {
     ...(draft || {}),
     id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`,
+    clearance_tier: tier, required_signatories: [...required],
     purpose: String(getField(body, 'purpose') || '').trim().slice(0, 300),
     student_user_id: user.id, document_id: document.id, quantity: fee.quantity,
     computed_total_fee: fee.total, claiming_mode: claimingMode,
@@ -589,16 +641,25 @@ function startStudentDraft(state, user, body) {
   const existing = state.requests.find((entry) => entry.student_user_id === user.id && entry.is_draft && !isCancelled(entry));
   const number = existing?.id || state.counters.request++;
   const now = new Date().toISOString();
+  const tier = document.clearance_tier || clearanceTier(document);
+  const roles = document.required_signatories || requiredSignatories(tier);
   const draft = { ...(existing || {}), id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`, student_user_id: user.id,
-    document_id: document.id, quantity: 1, purpose: '', workflow_stage: 'CLEARANCE_CHECK', status: 'Clearance on Process', payment_status: null,
+    document_id: document.id, clearance_tier: tier, required_signatories: [...roles], quantity: 1, purpose: '', workflow_stage: tier === 'NONE' ? 'PAYMENT_VERIFICATION' : 'CLEARANCE_CHECK', status: tier === 'NONE' ? 'Not Required' : 'Clearance on Process', payment_status: null,
     is_draft: true, created_at: existing?.created_at || now, updated_at: now };
   if (existing) Object.assign(existing, draft); else state.requests.push(draft);
-  const existingRoles = new Set(userClearances(state, user.id).map((record) => record.signatory_role));
-  for (const signatory_role of SIGNATORIES) {
-    if (!existingRoles.has(signatory_role)) state.clearances.push({
-      id: nextId(state, 'clearance'), student_user_id: user.id, signatory_role,
-      status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: now,
-    });
+  const priorClearances = state.clearances.filter((record) => record.student_user_id === user.id
+    && (record.request_id === draft.id || record.request_id == null));
+  state.clearances = state.clearances.filter((record) => record.student_user_id !== user.id
+    || (record.request_id != null && record.request_id !== draft.id));
+  for (const signatory_role of roles) {
+    const existingClearance = priorClearances.find((record) => record.signatory_role === signatory_role);
+    if (existingClearance) {
+      Object.assign(existingClearance, { request_id: draft.id });
+      state.clearances.push(existingClearance);
+    } else state.clearances.push({
+        id: nextId(state, 'clearance'), student_user_id: user.id, request_id: draft.id, signatory_role,
+        status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: now,
+      });
   }
   writeStore(state);
   return { request: { id: draft.id, workflow_stage: draft.workflow_stage, tracking_code: draft.tracking_code } };
@@ -633,7 +694,7 @@ function getStaffWorkspace(state, user) {
   const role = user.role;
   const queues = {};
   if (SIGNATORIES.includes(role)) {
-    queues.clearance = state.clearances.filter((record) => record.signatory_role === role && clearanceQueueIsActive(state, record.student_user_id))
+    queues.clearance = state.clearances.filter((record) => record.signatory_role === role && clearanceQueueIsActive(state, record.student_user_id, record.request_id))
       .map((record) => ({ ...record, clearance_id: record.id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, ...(() => { const student = state.users.find((entry) => entry.id === record.student_user_id); return { full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level }; })() }));
     sortRequestsFifo(queues.clearance);
   }
@@ -650,7 +711,7 @@ function getStaffWorkspace(state, user) {
   }
   if (role === 'Guidance Counselor') queues.goodMoralProcessing = sortRequestsFifo(allRequests.filter((request) => request.document_code === 'GOOD-MORAL' && ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING'].includes(request.workflow_stage)));
   if (role === 'Program Head') {
-    queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head' && clearanceQueueIsActive(state, record.student_user_id)).map((record) => {
+    queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head' && clearanceQueueIsActive(state, record.student_user_id, record.request_id) && state.requests.some((request) => request.id === record.request_id && request.clearance_tier === 'FULL')).map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       const levelTwo = SIGNATORIES.slice(0, 4).map((signatory) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === signatory));
       const finance = state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === 'Cashier / Finance');
@@ -664,7 +725,9 @@ function getStaffWorkspace(state, user) {
     let normalized = false;
     for (const request of state.requests) {
       const clearances = userClearances(state, request.student_user_id);
-      if (clearances.length === 7 && clearances.every((record) => record.status === 'CLEARED') && request.queued_for_next_day) {
+      const required = request.required_signatories || [];
+      const complete = required.length === 0 || required.every((role) => clearances.some((record) => (record.request_id === request.id || record.request_id == null) && record.signatory_role === role && record.status === 'CLEARED'));
+      if (complete && request.queued_for_next_day) {
         request.queued_for_next_day = false;
         normalized = true;
       }
@@ -678,12 +741,12 @@ function getStaffWorkspace(state, user) {
       }
     }
     if (normalized) writeStore(state);
-    const registrarRequests = joinedRequests(state).filter((request) => !isCancelled(request));
+    const registrarRequests = joinedRequests(state).filter((request) => !isCancelled(request) && request.payment_verified && request.clearance_complete && (request.clearance_tier !== 'FULL' || state.clearances.find((record) => record.request_id === request.id && record.signatory_role === 'Program Head')?.status === 'CLEARED'));
     queues.processing = sortRequestsFifo(registrarRequests);
     queues.readyForClaim = sortRequestsFifo(registrarRequests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)));
     queues.recentlyReleased = registrarRequests.filter((request) => request.workflow_stage === 'RELEASED')
       .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
-    queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED' && clearanceQueueIsActive(state, record.student_user_id)).map((record) => {
+    queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED' && clearanceQueueIsActive(state, record.student_user_id, record.request_id) && ['FULL', 'DIPLOMA'].includes(state.requests.find((request) => request.id === record.request_id)?.clearance_tier)).map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       return { ...record, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
     });
@@ -708,12 +771,14 @@ function clearanceAction(state, actor, id, status, remarks) {
   if (!['CLEARED', 'HOLD'].includes(status)) throw new LocalRuleError('Action must be CLEARED or HOLD.', 400, 'INVALID_CLEARANCE_ACTION');
   if (status === 'HOLD' && (!String(remarks || '').trim() || String(remarks).trim().length > 1000)) throw new LocalRuleError('A hold requires specific deficiency remarks.', 400, 'HOLD_REMARKS_REQUIRED');
   if (actor.role === 'Registrar' && status === 'CLEARED') {
-    const blockers = SIGNATORIES.slice(0, 6).filter((role) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === role)?.status !== 'CLEARED');
+    const request = state.requests.find((item) => item.id === record.request_id);
+    const required = request?.required_signatories || FULL_SIGNATORIES;
+    const blockers = required.filter((role) => role !== 'Registrar' && state.clearances.find((item) => item.request_id === record.request_id && item.signatory_role === role)?.status !== 'CLEARED');
     if (blockers.length) throw new LocalRuleError('The other six signatories must clear before Registrar sign-off.', 422, 'REGISTRAR_CLEARANCE_PREREQUISITE', blockers.map((signatoryRole) => ({ signatoryRole })));
   }
   if (actor.role === 'Program Head' && status === 'CLEARED') {
-    const levelTwo = SIGNATORIES.slice(0, 4).map((role) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === role));
-    const finance = state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === 'Cashier / Finance');
+    const levelTwo = SIGNATORIES.slice(0, 4).map((role) => state.clearances.find((item) => item.request_id === record.request_id && item.signatory_role === role));
+    const finance = state.clearances.find((item) => item.request_id === record.request_id && item.signatory_role === 'Cashier / Finance');
     if (levelTwo.length !== 4 || levelTwo.some((item) => item?.status !== 'CLEARED') || finance?.status !== 'CLEARED') {
       throw new LocalRuleError('Cashier / Finance, Guidance, Librarian, OSAS, and Research must be cleared before endorsement.', 422, 'PROGRAM_HEAD_ENDORSEMENT_PREREQUISITE');
     }
@@ -778,16 +843,19 @@ function updateStaffRequest(state, actor, id, body) {
       const markingReady = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(body.workflow_stage);
       const currentIndex = WORKFLOW_STAGES.indexOf(request.workflow_stage);
       if (!markingReady && WORKFLOW_STAGES[currentIndex + 1] !== body.workflow_stage) throw new LocalRuleError('Requests advance one workflow stage at a time.', 409, 'INVALID_WORKFLOW_TRANSITION');
-      if (doc?.requires_clearance && request.workflow_stage === 'CLEARANCE_CHECK') {
-        const records = userClearances(state, request.student_user_id);
-        if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven signatories must clear this student before processing can continue.', 422, 'CLEARANCE_INCOMPLETE');
+      if (request.workflow_stage === 'CLEARANCE_CHECK' && !requestClearanceComplete(state, request)) {
+        throw new LocalRuleError('All required signatories must clear this student before processing can continue.', 422, 'CLEARANCE_INCOMPLETE');
       }
       if (body.workflow_stage === 'PAYMENT_VERIFICATION' && !request.payment_proof_ref) throw new LocalRuleError('A payment proof is required before payment verification.', 422, 'PAYMENT_PROOF_REQUIRED');
-      if (body.workflow_stage === 'PROCESSING' && !request.payment_verified) throw new LocalRuleError('Payment must be verified before processing.', 422, 'PAYMENT_NOT_VERIFIED');
+      if (body.workflow_stage === 'PROCESSING') {
+        if (!request.payment_verified) throw new LocalRuleError('Payment must be verified before processing.', 422, 'PAYMENT_NOT_VERIFIED');
+        if (!requestClearanceComplete(state, request)) throw new LocalRuleError('All required clearance signatories must approve before processing.', 422, 'CLEARANCE_INCOMPLETE');
+        if (request.clearance_tier === 'FULL' && state.clearances.find((record) => record.request_id === request.id && record.signatory_role === 'Program Head')?.status !== 'CLEARED') throw new LocalRuleError('Program Head academic endorsement is required before processing.', 422, 'ENDORSEMENT_REQUIRED');
+      }
       if (markingReady) {
         if (!request.payment_verified || !request.release_window) throw new LocalRuleError('Verify payment and assign a release window before pickup.', 422, 'RELEASE_PREREQUISITE');
-        const records = userClearances(state, request.student_user_id);
-        if (records.length !== 7 || records.some((record) => record.status !== 'CLEARED')) throw new LocalRuleError('All seven clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
+        if (!requestClearanceComplete(state, request)) throw new LocalRuleError('All required clearances must be complete before issuing a claim pass.', 422, 'CLEARANCE_INCOMPLETE');
+        if (request.clearance_tier === 'FULL' && state.clearances.find((record) => record.request_id === request.id && record.signatory_role === 'Program Head')?.status !== 'CLEARED') throw new LocalRuleError('Program Head academic endorsement is required before issuing a claim pass.', 422, 'ENDORSEMENT_REQUIRED');
         request.claim_code ||= request.claim_number || nextClaimCode(state);
         request.claim_number ||= request.claim_code;
         request.claim_used = false;
@@ -837,6 +905,8 @@ function resolveClaimRequest(state, rawCode) {
 function claimSummary(state, request) {
   const student = state.users.find((entry) => entry.id === request.student_user_id);
   const document = state.catalog.find((entry) => entry.id === request.document_id);
+  const required = request.required_signatories || document?.required_signatories || [];
+  const requestClearances = userClearances(state, request.student_user_id, request.id);
   return { id: request.id, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id,
     program_level: student?.program_level, strand_or_course: student?.strand_or_course,
     document_name: document?.name, tracking_code: request.tracking_code, claim_code: request.claim_code,
@@ -847,7 +917,7 @@ function claimSummary(state, request) {
     purpose: request.purpose || '', claim_mode: request.claim_mode || null,
     released_by: request.released_by || null, released_by_name: state.users.find((entry) => entry.id === request.released_by)?.full_name || null,
     claim_used: Boolean(request.claim_used), released_at: request.released_at || null,
-    clearance_complete: (() => { const records = userClearances(state, request.student_user_id); return records.length === 7 && records.every((record) => record.status === 'CLEARED'); })() };
+    clearance_complete: required.length === 0 || required.every((role) => requestClearances.some((record) => record.signatory_role === role && record.status === 'CLEARED')) };
 }
 
 function verifyClaim(state, actor, rawCode) {
@@ -1005,9 +1075,12 @@ function buildPickupPass(state, user, id) {
 }
 
 function clearanceCopy(state, user) {
-  const records = userClearances(state, user.id);
+  const request = state.requests.find((item) => item.student_user_id === user.id && !isCancelled(item) && item.workflow_stage !== 'RELEASED');
+  const records = request ? userClearances(state, user.id, request.id) : [];
+  const required = request?.required_signatories || [];
+  if (!request || !required.length) throw new LocalRuleError('This request does not have a clearance copy available.', 409, 'CLEARANCE_NOT_REQUIRED');
   const blockers = records.filter((record) => record.status !== 'CLEARED');
-  if (records.length !== 7 || blockers.length) throw new LocalRuleError('The Student Copy of Clearance is available after all seven signatories clear the record.', 422, 'CLEARANCE_INCOMPLETE', blockers);
+  if (!requestClearanceComplete(state, request) || blockers.length) throw new LocalRuleError('The Student Copy of Clearance is available after all required signatories clear the record.', 422, 'CLEARANCE_INCOMPLETE', blockers);
   const rows = records.map((record) => `<tr><th>${escapeHtml(record.signatory_role)}</th><td>${escapeHtml(record.status)}</td><td>${escapeHtml(new Date(record.updated_at).toLocaleString())}</td></tr>`).join('');
   return new Blob([`<!doctype html><html lang="en"><meta charset="utf-8"><title>Student Copy of Clearance</title><style>body{font:16px Arial;margin:2rem;color:#172033}table{border-collapse:collapse;width:100%}th,td{border:1px solid #9aa4b2;padding:.7rem;text-align:left}</style><h1>CMDI Student Copy of Clearance</h1><p>${escapeHtml(user.full_name)} · ${escapeHtml(user.school_or_emp_id)}</p><table><thead><tr><th>Signatory</th><th>Status</th><th>Last updated</th></tr></thead><tbody>${rows}</tbody></table></html>`], { type: 'text/html' });
 }

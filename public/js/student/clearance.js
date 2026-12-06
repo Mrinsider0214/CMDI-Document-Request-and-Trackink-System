@@ -20,25 +20,30 @@ function formatDate(value) {
   }).format(date);
 }
 
-export function renderClearance(records = []) {
+export function renderClearance(records = [], request = null) {
   const list = document.getElementById('clearance-list');
   const state = document.getElementById('clearance-state');
   const byRole = new Map(records.map((record) => [record.signatory_role, record]));
-  const allCleared = SIGNATORIES.every((role) => byRole.get(role)?.status === 'CLEARED');
-  list.innerHTML = renderClearanceCards(records);
+  const tier = request?.clearance_tier || 'FULL';
+  const roles = request?.required_signatories || (tier === 'DIPLOMA' ? ['Cashier / Finance', 'Registrar'] : tier === 'NONE' ? [] : SIGNATORIES);
+  const allCleared = roles.every((role) => byRole.get(role)?.status === 'CLEARED');
+  list.innerHTML = tier === 'NONE'
+    ? '<li class="state state-empty">' + escapeHtml(request?.document_name || 'This document') + ' does not require clearance.</li>'
+    : renderClearanceCards(records.filter((record) => roles.includes(record.signatory_role)), { roles });
   state.classList.add('hidden');
-  document.getElementById('download-clearance').disabled = !allCleared;
-  document.getElementById('clearance-download-status').textContent = !records.length
+  document.getElementById('download-clearance').disabled = tier === 'NONE' || !allCleared;
+  document.getElementById('clearance-download-status').textContent = tier === 'NONE'
+    ? 'This document does not require clearance.'
+    : !records.length
     ? '0 clearance records. Records will appear after you choose a document and start a request.'
     : allCleared
-      ? 'All seven signatories are cleared. Your print-friendly copy is ready.'
-      : records.filter((record) => record.status === 'CLEARED').length + ' of 7 signatories are cleared. The download becomes available when all seven are cleared.';
+      ? 'All ' + roles.length + ' required signatories are cleared. Your print-friendly copy is ready.'
+      : records.filter((record) => record.status === 'CLEARED' && roles.includes(record.signatory_role)).length + ' of ' + roles.length + ' signatories are cleared. The download becomes available when all required signatories are cleared.';
 }
 
-export function renderClearanceCards(records = [], { compact = false } = {}) {
-  if (!records.length) return '<li class="state state-empty">0 clearance records.</li>';
+export function renderClearanceCards(records = [], { compact = false, roles = SIGNATORIES } = {}) {
   const byRole = new Map(records.map((record) => [record.signatory_role, record]));
-  return SIGNATORIES.map((role) => {
+  return roles.map((role) => {
     const record = byRole.get(role);
     const status = record?.status || 'PENDING';
     const style = status === 'CLEARED' ? 'status-cleared' : status === 'HOLD' ? 'status-hold' : 'status-pending';
@@ -62,7 +67,7 @@ export function setClearanceLoading() {
   state.textContent = 'Loading clearance records…';
 }
 
-export function initClearance({ getClearances = () => [], onProceed = () => {} } = {}) {
+export function initClearance({ getClearances = () => [], getActiveRequest = () => null, onProceed = () => {} } = {}) {
   const proceedButton = document.getElementById('clearance-proceed');
   const inlineAlert = document.getElementById('clearance-proceed-alert');
   const toast = document.getElementById('clearance-proceed-toast');
@@ -71,12 +76,14 @@ export function initClearance({ getClearances = () => [], onProceed = () => {} }
     event.preventDefault();
     const records = getClearances() || [];
     const byRole = new Map(records.map((record) => [record.signatory_role, record]));
-    const remaining = SIGNATORIES.filter((role) => {
+    const active = getActiveRequest();
+    const roles = active?.required_signatories || (active?.clearance_tier === 'DIPLOMA' ? ['Cashier / Finance', 'Registrar'] : active?.clearance_tier === 'NONE' ? [] : SIGNATORIES);
+    const requiredRemaining = roles.filter((role) => {
       const status = String(byRole.get(role)?.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ');
       return !['CLEARED', 'APPROVED'].includes(status);
     });
-    if (remaining.length) {
-      const detail = PROCEED_WARNING + ' Remaining: ' + remaining.join(', ') + '.';
+    if (requiredRemaining.length) {
+      const detail = PROCEED_WARNING + ' Remaining: ' + requiredRemaining.join(', ') + '.';
       inlineAlert.textContent = detail;
       inlineAlert.classList.remove('hidden');
       toast.textContent = detail;

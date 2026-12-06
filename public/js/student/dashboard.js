@@ -74,7 +74,8 @@ function renderRequestProgress(request) {
   const released = stage === 'RELEASED' || Boolean(request.released_at);
   const stageIndex = REQUEST_STAGES.findIndex(([item]) => item === stage);
   const position = Math.max(0, Math.min(3, stageIndex < 0 ? 0 : stageIndex > 3 ? 3 : stageIndex));
-  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', released ? '4. Document Released' : '4. Ready for Pickup'];
+  const noClearance = request.clearance_tier === 'NONE';
+  const labels = ['1. Document Requested', noClearance ? '2. Clearance (Not Required)' : '2. Clearance Cleared', '3. Payment & Processing', released ? '4. Document Released' : '4. Ready for Pickup'];
   return '<ol class="stepper request-progress" aria-label="Four-stage request progress">' + labels.map((label, index) =>
     '<li class="stepper-step ' + (released || index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (!released && index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
 }
@@ -168,7 +169,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
   const kpis = [
     [data.kpis?.activeRequests ?? 0, 'Active requests'],
     [data.kpis?.readyForPickup ?? 0, 'Ready for pickup'],
-    [(data.clearanceProgress?.cleared ?? 0) + ' of 7', 'Signatories cleared'],
+    [(data.clearanceProgress?.cleared ?? 0) + ' of ' + (data.clearanceProgress?.total ?? 0), 'Signatories cleared'],
     [data.kpis?.queuedRequests ?? 0, 'Queued requests'],
   ];
   document.getElementById('kpi-grid').innerHTML = kpis.map(([value, label]) =>
@@ -192,7 +193,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
         '<div class="request-meta"><span>Quantity: ' + escapeHtml(request.quantity) + '</span><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
         '<span>Printable when ready for claim</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') +
-        (['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage) ? '<span>' + escapeHtml(Number(request.cleared_signatories || 0)) + ' of 7 signatories cleared</span>' : '') + '</div>' +
+        (request.clearance_total > 0 && ['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage) ? '<span>' + escapeHtml(Number(request.cleared_signatories || 0)) + ' of ' + escapeHtml(request.clearance_total) + ' signatories cleared</span>' : request.clearance_tier === 'NONE' ? '<span>Clearance: Not Required</span>' : '') + '</div>' +
         renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
         (!released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
     }).join('');
@@ -210,7 +211,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
       '<div class="clearance-notice-heading"><div><strong>Clearance approvals</strong><span class="notification-count' + (unreadCount ? '' : ' is-zero') + '" aria-label="' + unreadCount + ' unread notifications">' + unreadCount + ' Unread</span></div><div class="clearance-notice-actions">' +
       (unreadCount ? '<button class="button button-secondary button-small" type="button" data-mark-all-read>Mark All as Read</button>' : '') + '</div>' +
       '<button class="clearance-notice-toggle" type="button" data-clearance-notice-toggle aria-label="' + (clearanceNotificationsExpanded ? 'Collapse' : 'Expand') + ' clearance approval notifications" aria-expanded="' + clearanceNotificationsExpanded + '">' + (clearanceNotificationsExpanded ? '&#9652;' : '&#9662;') + '</button></div>' +
-      (clearanceCount === 7 ? '<div class="clearance-notice-complete"' + (clearanceNotificationsExpanded ? '' : ' hidden') + ' role="status"><strong>All 7 of 7 signatories have cleared your record.</strong><span>TOR and Diploma requests are now unlocked.</span></div>' : '') +
+      (clearanceCount && clearanceCount === (data.clearanceProgress?.total || 0) ? '<div class="clearance-notice-complete"' + (clearanceNotificationsExpanded ? '' : ' hidden') + ' role="status"><strong>All required signatories have cleared your record.</strong><span>Your document request can proceed to payment.</span></div>' : '') +
       '<ul class="clearance-updates"' + (clearanceNotificationsExpanded ? '' : ' hidden') + ' aria-label="Signatory clearance approvals">' + clearedRecords.map((record) => {
         const id = notificationId(record);
         const isRead = Boolean(accountReadStates[id]);
@@ -220,10 +221,14 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
           '<button class="button button-secondary button-small notification-toggle" type="button" data-notification-toggle="' + escapeHtml(id) + '" data-read="' + isRead + '" aria-label="Mark ' + escapeHtml(record.signatory_role) + ' approval as ' + (isRead ? 'unread' : 'read') + '">Mark as ' + (isRead ? 'Unread' : 'Read') + '</button></li>';
       }).join('') + '</ul></section>' : '');
   const summary = document.getElementById('clearance-summary');
-  summary.innerHTML = clearanceNotice +
-    '<p><strong>' + clearanceCount + ' of 7 signatories cleared</strong></p><progress class="clearance-progress" aria-label="Clearance progress" max="7" value="' + clearanceCount + '"></progress><p class="card-description">' +
-    (clearanceCount === 7 ? 'Your clearance is complete.' : 'Requests that require clearance are held until all seven signatories are cleared.') + '</p>' +
-    '<ul class="status-list clearance-list clearance-list-compact" aria-label="Clearance signatory summary">' + renderClearanceCards(data.clearances || [], { compact: true }) + '</ul>';
+  const activeRequest = requests.find((request) => !['RELEASED', 'CANCELLED', 'CANCELED'].includes(String(request.workflow_stage || '').toUpperCase()));
+  const clearanceTotal = activeRequest?.clearance_total ?? 0;
+  const clearanceRoles = activeRequest?.required_signatories || [];
+  summary.innerHTML = clearanceNotice + (activeRequest?.clearance_tier === 'NONE'
+    ? '<p class="card-description">' + escapeHtml(activeRequest.document_name) + ' does not require clearance.</p>'
+    : '<p><strong>' + clearanceCount + ' of ' + clearanceTotal + ' signatories cleared</strong></p><progress class="clearance-progress" aria-label="Clearance progress" max="' + clearanceTotal + '" value="' + clearanceCount + '"></progress><p class="card-description">' +
+    (clearanceCount === clearanceTotal ? 'Your clearance is complete.' : 'Required signatories must clear your record.') + '</p>') +
+    (clearanceRoles.length ? '<ul class="status-list clearance-list clearance-list-compact" aria-label="Clearance signatory summary">' + renderClearanceCards(data.clearances || [], { compact: true, roles: clearanceRoles }) + '</ul>' : '');
   bindNotificationControls(summary);
 }
 

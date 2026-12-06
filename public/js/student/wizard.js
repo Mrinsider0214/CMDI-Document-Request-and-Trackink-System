@@ -65,8 +65,10 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   const currentDocument = () => catalog.find((document) => String(document.id) === select.value);
   const clearances = () => typeof getClearances === 'function' ? getClearances() || [] : [];
   const blockersFor = () => {
+    const selected = currentDocument();
+    const roles = selected?.required_signatories || (selected?.clearance_tier === 'DIPLOMA' ? ['Cashier / Finance', 'Registrar'] : selected?.clearance_tier === 'NONE' ? [] : SIGNATORIES);
     const records = new Map(clearances().map((record) => [record.signatory_role, record]));
-    return SIGNATORIES
+    return roles
       .filter((role) => !['CLEARED', 'APPROVED'].includes(String(records.get(role)?.status || 'PENDING').trim().toUpperCase().replaceAll('_', ' ')))
       .map((role) => ({ role, status: records.get(role)?.status || 'PENDING', remarks: records.get(role)?.remarks || '' }));
   };
@@ -133,17 +135,26 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     const description = documentObject('prerequisite-message');
     const list = documentObject('prerequisite-blockers');
     list.className = 'status-list clearance-list';
-    list.innerHTML = renderClearanceCards(clearances());
+    list.innerHTML = renderClearanceCards(clearances(), { roles: selected?.required_signatories || SIGNATORIES });
     if (!selected) {
       description.textContent = 'Choose a document to check whether clearance is required.';
       return blockersFor(null);
     }
-    const blockers = blockersFor(selected);
-    if (!blockers.length) {
-      description.textContent = 'All seven signatories are cleared. You may continue.';
+    if (selected.clearance_tier === 'NONE') {
+      description.textContent = 'This document does not require clearance. Continue directly to payment.';
+      list.innerHTML = '<li class="state state-empty">Not Required</li>';
+      progress[1]?.classList.add('is-complete');
+      progress[1]?.classList.add('is-not-required');
+      if (progress[1]) progress[1].textContent = '2 · Clearance (Not Required)';
       return [];
     }
-    description.textContent = 'This document requires all seven signatories to be CLEARED before you can continue.';
+    if (progress[1]) { progress[1].textContent = '2 · Clearance'; progress[1].classList.remove('is-not-required'); }
+    const blockers = blockersFor(selected);
+    if (!blockers.length) {
+      description.textContent = 'All ' + (selected.required_signatories?.length || 7) + ' required signatories are cleared. You may continue.';
+      return [];
+    }
+    description.textContent = 'This document requires ' + (selected.required_signatories?.length || 7) + ' signatories to be CLEARED before you can continue.';
     return blockers;
   }
 
@@ -288,7 +299,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
         await onDraftStarted?.();
       } catch (error) { setMessage(error.message || 'The clearance request could not be started.'); }
     }
-    if (activeStep === 2) renderPrerequisite();
+    renderPrerequisite();
   });
   quantity.addEventListener('input', () => {
     renderEstimate();
@@ -311,6 +322,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       const value = Number(quantity.value);
       if (!currentDocument()) return setMessage('Choose a document to continue.');
       if (!Number.isInteger(value) || value < 1 || value > 20) return setMessage('Quantity must be a whole number from 1 to 20.');
+      if (currentDocument().clearance_tier === 'NONE') { renderPrerequisite(); return showStep(3); }
     }
     if (activeStep === 3) {
       if (!currentDocument()) return setMessage('Choose a document first.');
@@ -373,6 +385,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       setMessage('Choose a document in Step 1 before proceeding to payment.');
       return false;
     }
+    if (currentDocument().clearance_tier === 'NONE') { renderPrerequisite(); showStep(3); return true; }
     const quantityValue = Number(quantity.value);
     if (!Number.isInteger(quantityValue) || quantityValue < 1 || quantityValue > 20) {
       setMessage('Quantity must be a whole number from 1 to 20.');
