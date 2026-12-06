@@ -338,7 +338,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     });
   }));
 
-  nextButton.addEventListener('click', (event) => {
+  nextButton.addEventListener('click', async (event) => {
     event.preventDefault();
     if (activeStep === 2) return goToPayment();
     if (activeStep === 1) {
