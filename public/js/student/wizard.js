@@ -55,6 +55,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   let catalog = [];
   let activeStep = 1;
   let submitted = false;
+  let paymentSubmitted = false;
   let clearanceToastTimer;
   let resumedRequestId = null;
   const WIZARD_STATE_KEY = 'cmdi.student.wizard-step';
@@ -231,6 +232,13 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
 
   function resumeActiveRequest(request) {
     if (!request || !catalog.length) return;
+    // A dashboard refresh can complete after the payment POST and still carry
+    // the pre-payment draft. Keep the just-submitted request on Claiming until
+    // the user starts a new request.
+    if (paymentSubmitted) {
+      showStep(4);
+      return;
+    }
     resumedRequestId = String(request.id ?? request.tracking_code ?? '');
     const documentId = String(request.document_id ?? '');
     if ([...select.options].some((option) => option.value === documentId)) select.value = documentId;
@@ -262,6 +270,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
 
   function resetDraft() {
     resumedRequestId = null;
+    paymentSubmitted = false;
     form.reset();
     select.value = '';
     quantity.value = '1';
@@ -360,12 +369,17 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       setMessage('Submitting payment details…', false);
       try {
         await apiRequest('/student/requests/payment', { method: 'POST', body: new FormData(form) });
-        await onDraftStarted?.();
-        showStep(4);
       } catch (error) {
         persistWizardStep(3);
         setMessage(error.message || 'Payment details could not be submitted.');
-      } finally { nextButton.disabled = false; }
+        nextButton.disabled = false;
+        return;
+      }
+      paymentSubmitted = true;
+      showStep(4);
+      try { await onDraftStarted?.(); } catch { /* Payment is saved; a refresh failure must not rewind the wizard. */ }
+      showStep(4);
+      nextButton.disabled = false;
       return;
     }
     if (activeStep < 4) showStep(activeStep + 1);
