@@ -74,7 +74,9 @@ function updateProgramOptions() {
 }
 
 function togglePassword(button) {
-  const input = document.getElementById(button.dataset.passwordToggle);
+  const inputId = button?.dataset?.passwordToggle;
+  const input = inputId ? document.getElementById(inputId) : null;
+  if (!input) return;
   const showing = input.type === 'text';
   input.type = showing ? 'password' : 'text';
   button.textContent = showing ? 'Show' : 'Hide';
@@ -106,7 +108,8 @@ export function initAuth(onAuthenticated) {
     button.addEventListener('click', () => switchView(button.dataset.authSwitch));
   });
   document.querySelectorAll('[data-password-toggle]').forEach((button) => {
-    const input = document.getElementById(button.dataset.passwordToggle);
+    const inputId = button.dataset.passwordToggle;
+    const input = inputId ? document.getElementById(inputId) : null;
     if (input) input.type = 'password';
     button.textContent = 'Show';
     button.setAttribute('aria-pressed', 'false');
@@ -118,19 +121,27 @@ export function initAuth(onAuthenticated) {
     event.preventDefault();
     const form = event.currentTarget;
     const email = document.getElementById('login-email');
+    const password = document.getElementById('login-password');
+    if (!email || !password) {
+      setMessage('login-message', 'The sign-in form could not be loaded. Please refresh and try again.');
+      return;
+    }
+    const credentials = { email: email.value.trim(), password: password.value.trim() };
+    email.value = credentials.email;
     if (!emailValidators.login() || !form.reportValidity()) return;
     const submit = form.querySelector('[type="submit"]');
-    submit.disabled = true;
+    if (submit) submit.disabled = true;
     setMessage('login-message', 'Signing in…', 'info');
     try {
-      const data = await apiRequest('/auth/student/login', { method: 'POST', body: formObject(form), authenticated: false });
+      const data = await apiRequest('/auth/student/login', { method: 'POST', body: credentials, authenticated: false });
+      if (!data?.token || !data?.user) throw new Error('Sign in could not be completed. Please try again.');
       setSession(data.token, data.user);
       setMessage('login-message', '');
       showAuthenticated(appView, authView, data.user, onAuthenticated);
     } catch (error) {
-      setMessage('login-message', error.message || 'Sign in could not be completed.');
+      setMessage('login-message', error?.message || 'Sign in could not be completed. Please try again.');
     } finally {
-      submit.disabled = false;
+      if (submit) submit.disabled = false;
     }
   });
 
