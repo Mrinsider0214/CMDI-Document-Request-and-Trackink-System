@@ -33,11 +33,30 @@ function money(value) {
 
 function statusClass(request) {
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  if (['CANCELLED', 'CANCELED'].includes(stage)) return 'status-cancelled';
   if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage)) return 'status-ready';
   if (stage === 'RELEASED') return 'status-ready';
   if (request.clearance_hold) return 'status-hold';
   if (request.queued_for_next_day && !request.clearance_complete) return 'status-queued';
   return 'status-pending';
+}
+
+function studentStageLabel(request) {
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  if (['CANCELLED', 'CANCELED'].includes(stage)) return 'Cancelled';
+  if (stage === 'RELEASED') return 'Released';
+  if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY_FOR_CLAIM'].includes(stage)) return 'Ready for Pickup';
+  if (request.clearance_hold || ['HOLD', 'ON_HOLD'].includes(stage)) return 'Clearance on Hold';
+  if (['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage)) {
+    const cleared = Number(request.cleared_signatories ?? request.clearance_cleared_count ?? 0);
+    return 'Clearance on Process' + (cleared ? ' · ' + cleared + ' of 7 cleared' : '');
+  }
+  if (request.queued_for_next_day || ['QUEUED', 'QUEUED_NEXT_DAY'].includes(stage)) return 'Queued for Next Working Day';
+  if (['PAYMENT_VERIFICATION', 'PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'AWAITING_PAYMENT'].includes(stage)
+      || ['PENDING_VERIFICATION', 'PENDING'].includes(String(request.payment_status || '').toUpperCase())) return 'Payment Verification';
+  if (['PROCESSING', 'DOCUMENT_PROCESSING', 'IN_PROCESS'].includes(stage) || request.payment_verified) return 'Document Processing';
+  if (stage === 'SUBMITTED') return 'Request Submitted';
+  return 'In Queue';
 }
 
 function renderStepper(currentStage) {
@@ -154,7 +173,9 @@ export function renderDashboard(data) {
     list.innerHTML = requests.map((request) => {
       const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
       const ready = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage);
-      const status = stage === 'RELEASED' ? 'RELEASED' : ready ? 'READY FOR CLAIM' : request.clearance_hold ? 'HOLD' : request.payment_verified || request.payment_status === 'VERIFIED' ? 'FOR PROCESSING' : request.queued_for_next_day && !request.clearance_complete ? 'QUEUED FOR NEXT WORKING DAY' : 'IN QUEUE';
+      const status = studentStageLabel(request);
+      const cancelled = ['CANCELLED', 'CANCELED'].includes(stage);
+      const released = stage === 'RELEASED' || Boolean(request.released_at);
       const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">Present this pass and a valid ID at the Registrar’s Claims &amp; Release Counter.</p></div></section>' : '';
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
@@ -162,7 +183,8 @@ export function renderDashboard(data) {
         '<div class="request-meta"><span>Quantity: ' + escapeHtml(request.quantity) + '</span><span>Submitted ' + escapeHtml(formatDate(request.created_at)) + '</span>' +
         '<span>Processing: ' + escapeHtml(request.processing_days_label) + '</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') + '</div>' +
-        renderRequestProgress(request) + pickupPass + '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button></article>';
+        renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
+        (!released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
     }).join('');
   }
 

@@ -414,19 +414,42 @@ function userClearances(state, userId) {
     .sort((a, b) => SIGNATORIES.indexOf(a.signatory_role) - SIGNATORIES.indexOf(b.signatory_role));
 }
 
-function joinedRequests(state, userId = null) {
-  return state.requests.filter((request) => userId === null || request.student_user_id === userId)
+function normalizedIdentity(value) { return String(value ?? '').trim().toLowerCase(); }
+
+function requestBelongsToUser(request, user) {
+  const ids = [user.id, user.user_id, user.student_id, user.school_or_emp_id, user.email]
+    .map(normalizedIdentity).filter(Boolean);
+  const fields = [request.student_user_id, request.user_id, request.student_id,
+    request.school_or_emp_id, request.email].map(normalizedIdentity).filter(Boolean);
+  return fields.some((field) => ids.includes(field));
+}
+
+function isCancelled(request) {
+  return ['CANCELLED', 'CANCELED'].includes(String(request.status || request.workflow_stage || '').trim().toUpperCase().replaceAll(' ', '_'))
+    || ['CANCELLED', 'CANCELED'].includes(String(request.workflow_stage || '').trim().toUpperCase().replaceAll(' ', '_'));
+}
+
+function clearanceQueueIsActive(state, studentUserId) {
+  const requests = state.requests.filter((request) => request.student_user_id === studentUserId);
+  return !requests.length || requests.some((request) => !isCancelled(request)
+    && String(request.workflow_stage || '').trim().toUpperCase() !== 'RELEASED');
+}
+
+function joinedRequests(state, user = null) {
+  return state.requests.filter((request) => user === null || requestBelongsToUser(request, user))
     .map((request) => {
-      const user = state.users.find((entry) => entry.id === request.student_user_id);
+      const studentUser = state.users.find((entry) => entry.id === request.student_user_id || requestBelongsToUser(request, entry));
       const document = state.catalog.find((entry) => entry.id === request.document_id);
-      const clearances = userClearances(state, request.student_user_id);
+      const clearances = userClearances(state, studentUser?.id ?? request.student_user_id);
       const clearanceComplete = clearances.length === 7 && clearances.every((record) => record.status === 'CLEARED');
       const clearanceHold = clearances.some((record) => ['ON HOLD', 'HOLD', 'PENDING'].includes(String(record.status || '').toUpperCase()));
       if (clearanceComplete) request.queued_for_next_day = false;
       if (['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase())) request.payment_verified = true;
       if (request.payment_verified && ['PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'PAYMENT_VERIFICATION'].includes(String(request.workflow_stage || '').toUpperCase())) request.workflow_stage = 'PROCESSING';
-      return { ...request, full_name: user?.full_name, school_or_emp_id: user?.school_or_emp_id,
-        program_level: user?.program_level, document_name: document?.name, document_code: document?.code,
+      return { ...request, full_name: studentUser?.full_name, school_or_emp_id: request.school_or_emp_id || studentUser?.school_or_emp_id,
+        email: request.email || studentUser?.email, student_id: request.student_id || studentUser?.school_or_emp_id,
+        user_id: request.user_id || studentUser?.id, cleared_signatories: clearances.filter((record) => record.status === 'CLEARED').length,
+        program_level: studentUser?.program_level, document_name: document?.name, document_code: document?.code,
         processing_days_label: document?.processing_days_label, doc_stamp_fee: document?.doc_stamp_fee,
         requires_clearance: document?.requires_clearance, clearance_complete: clearanceComplete,
         clearance_hold: clearanceHold };
@@ -452,13 +475,13 @@ function sortRequestsFifo(records) {
 
 function studentDashboard(state, user) {
   const clearances = userClearances(state, user.id);
-  const requests = joinedRequests(state, user.id);
+  const requests = joinedRequests(state, user);
   const cleared = clearances.filter((record) => record.status === 'CLEARED').length;
   return {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
     clearanceProgress: { cleared, total: 7 },
     kpis: {
-      activeRequests: requests.filter((request) => !['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM', 'RELEASED'].includes(request.workflow_stage)).length,
+      activeRequests: requests.filter((request) => !isCancelled(request) && !['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM', 'RELEASED'].includes(String(request.workflow_stage || '').toUpperCase())).length,
       readyForPickup: requests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)).length,
       queuedRequests: requests.filter((request) => request.queued_for_next_day).length,
       clearedSignatories: cleared,
@@ -494,6 +517,8 @@ function readUpload(body, field, required = false) {
 }
 
 function createStudentRequest(state, user, body) {
+  if (joinedRequests(state, user).some((request) => !isCancelled(request) && !['RELEASED'].includes(String(request.workflow_stage || '').toUpperCase())))
+    throw new LocalRuleError('You already have an active request. Cancel or complete it before starting another.', 409, 'ACTIVE_REQUEST_EXISTS');
   const documentId = Number(getField(body, 'document_id'));
   const document = state.catalog.find((item) => item.id === documentId);
   if (!document) throw new LocalRuleError('Choose a valid document.', 404, 'DOCUMENT_NOT_FOUND');
@@ -544,15 +569,32 @@ function createStudentRequest(state, user, body) {
   };
 }
 
+function cancelStudentRequest(state, user, id) {
+  const request = state.requests.find((entry) => String(entry.id) === String(id) && requestBelongsToUser(entry, user));
+  if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  if (isCancelled(request)) return { request: { id: request.id, status: 'CANCELLED', workflow_stage: 'CANCELLED' } };
+  if (stage === 'RELEASED')
+    throw new LocalRuleError('A released request can no longer be cancelled.', 409, 'REQUEST_NOT_CANCELLABLE');
+  const now = new Date().toISOString();
+  request.status = 'CANCELLED';
+  request.workflow_stage = 'CANCELLED';
+  request.cancelled_at = now;
+  request.updated_at = now;
+  addAudit(state, user, 'DOCUMENT_REQUEST_CANCELLED', 'document_request', request.id, { trackingCode: request.tracking_code });
+  writeStore(state);
+  return { request: { id: request.id, status: request.status, workflow_stage: request.workflow_stage, cancelled_at: now } };
+}
+
 function getStaffWorkspace(state, user) {
   const role = user.role;
   const queues = {};
   if (SIGNATORIES.includes(role)) {
-    queues.clearance = state.clearances.filter((record) => record.signatory_role === role)
+    queues.clearance = state.clearances.filter((record) => record.signatory_role === role && clearanceQueueIsActive(state, record.student_user_id))
       .map((record) => ({ ...record, clearance_id: record.id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, ...(() => { const student = state.users.find((entry) => entry.id === record.student_user_id); return { full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level }; })() }));
     sortRequestsFifo(queues.clearance);
   }
-  const allRequests = joinedRequests(state);
+  const allRequests = joinedRequests(state).filter((request) => !isCancelled(request));
   if (role === 'Cashier / Finance') {
     const verifiedPayments = allRequests
       .filter((request) => request.payment_verified || request.payment_status === 'VERIFIED')
@@ -565,7 +607,7 @@ function getStaffWorkspace(state, user) {
   }
   if (role === 'Guidance Counselor') queues.goodMoralProcessing = sortRequestsFifo(allRequests.filter((request) => request.document_code === 'GOOD-MORAL' && ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING'].includes(request.workflow_stage)));
   if (role === 'Program Head') {
-    queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head').map((record) => {
+    queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head' && clearanceQueueIsActive(state, record.student_user_id)).map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       const levelTwo = SIGNATORIES.slice(0, 4).map((signatory) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === signatory));
       return { id: record.id, clearance_id: record.id, student_user_id: record.student_user_id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
@@ -591,12 +633,12 @@ function getStaffWorkspace(state, user) {
       }
     }
     if (normalized) writeStore(state);
-    const registrarRequests = joinedRequests(state);
+    const registrarRequests = joinedRequests(state).filter((request) => !isCancelled(request));
     queues.processing = sortRequestsFifo(registrarRequests);
     queues.readyForClaim = sortRequestsFifo(registrarRequests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)));
     queues.recentlyReleased = registrarRequests.filter((request) => request.workflow_stage === 'RELEASED')
       .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
-    queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
+    queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED' && clearanceQueueIsActive(state, record.student_user_id)).map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       return { ...record, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
     });
@@ -947,6 +989,8 @@ function dispatch(portal, path, method, body, token) {
       return { documents, peakSeasonTor: Boolean(state.settings.peak_season_tor) };
     }
     if (normalizedPath === '/student/requests' && method === 'POST') return createStudentRequest(state, user, body);
+    const cancelRequest = /^\/student\/requests\/([^/]+)\/cancel$/.exec(normalizedPath);
+    if (cancelRequest && method === 'POST') return cancelStudentRequest(state, user, cancelRequest[1]);
     if (normalizedPath === '/student/clearance/copy' && method === 'GET') return clearanceCopy(state, user);
     const pickupMatch = /^\/student\/requests\/(\d+)\/pickup-pass$/.exec(normalizedPath);
     if (pickupMatch && method === 'GET') return buildPickupPass(state, user, pickupMatch[1]);

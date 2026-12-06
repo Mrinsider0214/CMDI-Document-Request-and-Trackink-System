@@ -17,7 +17,7 @@ let refreshTimer = null;
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
     const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-    return status !== 'RELEASED';
+    return !['RELEASED', 'CANCELLED', 'CANCELED'].includes(status);
   }) || null;
 }
 
@@ -79,6 +79,19 @@ function wireTabs() {
   });
   document.getElementById('request-list')?.addEventListener('click', (event) => {
     if (event.target.closest('[data-open-tab="pickup"]')) switchTab('pickup', true);
+    const cancelButton = event.target.closest('[data-cancel-request]');
+    if (!cancelButton || cancelButton.disabled) return;
+    const requestId = cancelButton.dataset.cancelRequest;
+    if (!window.confirm('Cancel this document request? Staff will no longer process it, and you can submit a new request afterward.')) return;
+    cancelButton.disabled = true;
+    cancelButton.textContent = 'Cancelling…';
+    apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' })
+      .then(() => refreshDashboard())
+      .catch((error) => {
+        cancelButton.disabled = false;
+        cancelButton.textContent = 'Cancel';
+        window.alert(error.message || 'The request could not be cancelled.');
+      });
   });
 }
 
