@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, setNotice, statusBadge } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Guidance Counselor';
 export const subtitle = 'Guidance clearance decisions and Good Moral Certificate processing.';
@@ -21,8 +21,8 @@ function slaLabel(createdAt) {
 }
 
 function render(container, data) {
-  const clearances = data.queues?.clearance || [];
-  const goodMoral = data.queues?.goodMoralProcessing || [];
+  const clearances = sortRequestsFifo(data.queues?.clearance || []);
+  const goodMoral = sortRequestsFifo(data.queues?.goodMoralProcessing || []);
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Guidance clearance queue</h2><p class="panel-description">Approve or place a documented hold on Guidance Counselor clearance records.</p></div><span class="role-pill">' + clearances.length + ' records</span></header>' +

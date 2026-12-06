@@ -18,6 +18,23 @@ export function money(value) {
   return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(value || 0));
 }
 
+export function sortRequestsFifo(records = []) {
+  const timestamp = (record) => {
+    const value = record.created_at || record.submitted_at;
+    const parsed = value ? new Date(value).getTime() : NaN;
+    return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+  };
+  const numericKey = (record) => {
+    const tracking = String(record.tracking_code || record.tracking_number || '');
+    const trackingNumber = tracking.match(/(\d+)$/)?.[1];
+    const id = record.id ?? record.request_id ?? record.clearance_id;
+    const value = trackingNumber ?? id;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+  };
+  return [...records].sort((a, b) => timestamp(a) - timestamp(b) || numericKey(a) - numericKey(b));
+}
+
 export function statusBadge(value) {
   const status = String(value || 'UNKNOWN');
   const classes = {
@@ -39,6 +56,7 @@ export function setNotice(container, text, type = 'info') {
 }
 
 export function clearanceTable(records = []) {
+  records = sortRequestsFifo(records);
   if (!records.length) return '<tr><td colspan="8" class="state state-empty">No clearance records are waiting in this queue.</td></tr>';
   return records.map((record) => {
     const clear = record.status === 'CLEARED';

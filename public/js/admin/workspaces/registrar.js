@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { bindClearanceActions, clearanceTable, escapeHtml, formatDate, setNotice, statusBadge } from '../workspace-ui.js';
+import { bindClearanceActions, clearanceTable, escapeHtml, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Registrar';
 export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
@@ -137,7 +137,7 @@ function renderFinalRows(records) {
 }
 
 function render(container, data, activeFilter = 'ALL') {
-  const requests = (data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED');
+  const requests = sortRequestsFifo((data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED'));
   const peakSeason = Number(data.queueSettings?.peak_season_tor || 0) === 1;
   const visibleRequests = requests.filter((request) => matchesFilter(request, activeFilter, peakSeason));
   container.innerHTML =
@@ -151,7 +151,7 @@ function render(container, data, activeFilter = 'ALL') {
     '<strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
 
   container.insertAdjacentHTML('beforeend', '<section class="panel" data-claim-panel><header class="panel-header"><div><h2 class="panel-title">Claims &amp; Release Counter</h2><p class="panel-description">Look up a ready claimant, verify their payment and clearances, prepare the document, then confirm release.</p></div></header><div class="panel-body"><form data-claim-form><label for="claim-code-input">Claim number or tracking / transaction code</label><div class="claim-verify-bar"><input id="claim-code-input" class="claim-search-input" data-claim-input autocomplete="off" placeholder="Type CLM-2026-0001 or CMDI-2026-000001"><button class="button button-primary" type="submit">Verify Claim</button><button class="button button-secondary" type="button" data-camera-scan>Scan with Camera</button></div></form><div data-camera-reader class="hidden"></div><p data-claim-message class="form-message" role="status" aria-live="polite"></p><div data-claim-result></div></div></section>');
-  const finalRecords = renderFinalRows(data.queues?.finalClearanceSignOff || []);
+  const finalRecords = renderFinalRows(sortRequestsFifo(data.queues?.finalClearanceSignOff || []));
   container.insertAdjacentHTML('beforeend', '<section class="panel" data-final-clearance-panel><header class="panel-header"><div><h2 class="panel-title">Final Clearance Sign-Off</h2><p class="panel-description">Review and clear student records after the other six signatories have signed off. Holds require itemized deficiency remarks.</p></div><span class="role-pill">' + finalRecords.length + ' records</span></header><div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible sign-offs</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Final Sign-Off</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(finalRecords) + '</tbody></table></div></section>');
   buildRegistrarViews(container, data);
   bindClaimPanel(container);
@@ -248,7 +248,7 @@ function buildRegistrarViews(container, data) {
   const finalPanel = container.querySelector('[data-final-clearance-panel]');
   const allRequests = [...(data.queues?.processing || []), ...(data.queues?.readyForClaim || []), ...(data.queues?.recentlyReleased || [])];
   const uniqueRequests = [...new Map(allRequests.map((request) => [String(request.id), request])).values()];
-  const ready = uniqueRequests.filter(isReady);
+  const ready = sortRequestsFifo(uniqueRequests.filter(isReady));
   const released = uniqueRequests.filter((request) => request.workflow_stage === 'RELEASED').sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
   const layout = document.createElement('div'); layout.className = 'registrar-layout';
   const processingCount = (data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED').length;

@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, sortRequestsFifo } from '../workspace-ui.js';
 
 const UNIT_ROLES = ['Librarian', 'OSAS', 'Research'];
 const ROLE_TEMPLATES = {
@@ -11,7 +11,7 @@ const ROLE_TEMPLATES = {
 function render(container, data) {
   const role = data.role;
   if (!UNIT_ROLES.includes(role)) throw new Error('Unit clearance role mismatch.');
-  const records = data.queues?.clearance || [];
+  const records = sortRequestsFifo(data.queues?.clearance || []);
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">' + escapeHtml(role) + ' clearance console</h2><p class="panel-description">Records in this queue match your assigned signatory role.</p></div><span class="role-pill">' + records.length + ' records</span></header>' +

@@ -1,11 +1,11 @@
 import { apiRequest } from '../api.js';
-import { escapeHtml, formatDate, setNotice, statusBadge } from '../workspace-ui.js';
+import { escapeHtml, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Program Head';
 export const subtitle = 'Review academic clearance completion before endorsement.';
 
 function render(container, data) {
-  const students = data.queues?.academicEndorsement || [];
+  const students = sortRequestsFifo(data.queues?.academicEndorsement || []);
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Academic endorsement queue</h2><p class="panel-description">Guidance, Librarian, OSAS, and Research must be cleared before endorsement.</p></div><span class="role-pill">' + students.length + ' records</span></header>' +

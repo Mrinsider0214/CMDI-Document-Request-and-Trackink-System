@@ -433,6 +433,23 @@ function joinedRequests(state, userId = null) {
     }).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
+function sortRequestsFifo(records) {
+  return records.sort((a, b) => {
+    const timestamp = (request) => {
+      const value = request.created_at || request.submitted_at;
+      const parsed = value ? new Date(value).getTime() : NaN;
+      return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+    };
+    const numericKey = (request) => {
+      const tracking = String(request.tracking_code || request.tracking_number || '');
+      const suffix = tracking.match(/(\d+)$/)?.[1];
+      const parsed = Number(suffix ?? request.id ?? request.request_id);
+      return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+    };
+    return timestamp(a) - timestamp(b) || numericKey(a) - numericKey(b);
+  });
+}
+
 function studentDashboard(state, user) {
   const clearances = userClearances(state, user.id);
   const requests = joinedRequests(state, user.id);
@@ -532,8 +549,8 @@ function getStaffWorkspace(state, user) {
   const queues = {};
   if (SIGNATORIES.includes(role)) {
     queues.clearance = state.clearances.filter((record) => record.signatory_role === role)
-      .map((record) => ({ ...record, clearance_id: record.id, ...(() => { const student = state.users.find((entry) => entry.id === record.student_user_id); return { full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level }; })() }))
-      .sort((a, b) => ['PENDING', 'HOLD', 'CLEARED'].indexOf(a.status) - ['PENDING', 'HOLD', 'CLEARED'].indexOf(b.status));
+      .map((record) => ({ ...record, clearance_id: record.id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, ...(() => { const student = state.users.find((entry) => entry.id === record.student_user_id); return { full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level }; })() }));
+    sortRequestsFifo(queues.clearance);
   }
   const allRequests = joinedRequests(state);
   if (role === 'Cashier / Finance') {
@@ -541,18 +558,19 @@ function getStaffWorkspace(state, user) {
       .filter((request) => request.payment_verified || request.payment_status === 'VERIFIED')
       .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }))
       .sort((a, b) => new Date(b.verified_at || 0) - new Date(a.verified_at || 0));
-    queues.paymentVerification = allRequests
+    queues.paymentVerification = sortRequestsFifo(allRequests
       .filter((request) => Boolean(request.payment_proof_ref) && !request.payment_verified && !['VERIFIED', 'PAID'].includes(String(request.payment_status || '').toUpperCase()))
-      .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) }));
+      .map((request) => ({ ...request, has_payment_proof: Boolean(request.payment_proof_ref) })));
     queues.verifiedPayments = verifiedPayments;
   }
-  if (role === 'Guidance Counselor') queues.goodMoralProcessing = allRequests.filter((request) => request.document_code === 'GOOD-MORAL' && ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING'].includes(request.workflow_stage));
+  if (role === 'Guidance Counselor') queues.goodMoralProcessing = sortRequestsFifo(allRequests.filter((request) => request.document_code === 'GOOD-MORAL' && ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION', 'PROCESSING'].includes(request.workflow_stage)));
   if (role === 'Program Head') {
     queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head').map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       const levelTwo = SIGNATORIES.slice(0, 4).map((signatory) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === signatory));
-      return { clearance_id: record.id, student_user_id: record.student_user_id, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
+      return { id: record.id, clearance_id: record.id, student_user_id: record.student_user_id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
     });
+    sortRequestsFifo(queues.academicEndorsement);
   }
   const data = { role, queues };
   if (role === 'Registrar') {
@@ -574,14 +592,15 @@ function getStaffWorkspace(state, user) {
     }
     if (normalized) writeStore(state);
     const registrarRequests = joinedRequests(state);
-    queues.processing = registrarRequests;
-    queues.readyForClaim = registrarRequests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage));
+    queues.processing = sortRequestsFifo(registrarRequests);
+    queues.readyForClaim = sortRequestsFifo(registrarRequests.filter((request) => ['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY FOR CLAIM'].includes(request.workflow_stage)));
     queues.recentlyReleased = registrarRequests.filter((request) => request.workflow_stage === 'RELEASED')
       .sort((a, b) => new Date(b.released_at || 0) - new Date(a.released_at || 0)).slice(0, 20);
     queues.finalClearanceSignOff = state.clearances.filter((record) => record.signatory_role === 'Registrar' && record.status !== 'CLEARED').map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
-      return { ...record, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
+      return { ...record, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id };
     });
+    sortRequestsFifo(queues.finalClearanceSignOff);
     data.queueSettings = { ...state.settings };
   }
   if (role === 'I.T.') {

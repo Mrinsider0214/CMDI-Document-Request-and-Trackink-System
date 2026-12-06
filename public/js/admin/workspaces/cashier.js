@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, money, setNotice, statusBadge } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, money, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Cashier / Finance';
 export const subtitle = 'Tuition and clearance work alongside payment-slip verification.';
@@ -12,8 +12,8 @@ function cents(value) {
 }
 
 function render(container, data) {
-  const clearances = data.queues?.clearance || [];
-  const payments = (data.queues?.paymentVerification || []).filter((request) => !request.payment_verified && request.payment_status !== 'VERIFIED');
+  const clearances = sortRequestsFifo(data.queues?.clearance || []);
+  const payments = sortRequestsFifo((data.queues?.paymentVerification || []).filter((request) => !request.payment_verified && request.payment_status !== 'VERIFIED'));
   const verifiedPayments = data.queues?.verifiedPayments || [];
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
