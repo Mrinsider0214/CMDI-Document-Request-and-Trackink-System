@@ -71,11 +71,12 @@ function renderStepper(currentStage) {
 
 function renderRequestProgress(request) {
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  const released = stage === 'RELEASED' || Boolean(request.released_at);
   const stageIndex = REQUEST_STAGES.findIndex(([item]) => item === stage);
   const position = Math.max(0, Math.min(3, stageIndex < 0 ? 0 : stageIndex > 3 ? 3 : stageIndex));
-  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', stage === 'RELEASED' ? '4. Document Released' : '4. Ready for Pickup'];
+  const labels = ['1. Document Requested', '2. Clearance Cleared', '3. Payment & Processing', released ? '4. Document Released' : '4. Ready for Pickup'];
   return '<ol class="stepper request-progress" aria-label="Four-stage request progress">' + labels.map((label, index) =>
-    '<li class="stepper-step ' + (index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
+    '<li class="stepper-step ' + (released || index < position ? 'is-complete' : index === position ? 'is-current' : '') + '"' + (!released && index === position ? ' aria-current="step"' : '') + '>' + escapeHtml(label) + '</li>').join('') + '</ol>';
 }
 
 function notificationId(record) {
