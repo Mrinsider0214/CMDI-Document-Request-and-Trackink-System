@@ -64,6 +64,10 @@ router.get('/workspace', asyncRoute(async (req, res) => {
   if (role === 'Program Head') {
     const [endorsement] = await db.execute(
       `SELECT c.id AS clearance_id, c.student_user_id, u.full_name, u.school_or_emp_id, u.program_level, c.status AS endorsement_status,
+        (SELECT finance.status FROM clearance_records finance WHERE finance.student_user_id = c.student_user_id AND finance.signatory_role = 'Cashier / Finance' LIMIT 1) AS finance_status,
+        CASE WHEN NOT EXISTS (SELECT 1 FROM document_requests payment_request WHERE payment_request.student_user_id = c.student_user_id
+          AND (payment_request.payment_proof_ref IS NOT NULL OR payment_request.payment_verified = 1 OR payment_request.workflow_stage = 'PAYMENT_VERIFICATION')
+          AND (payment_request.payment_verified IS NULL OR payment_request.payment_verified <> 1)) THEN 'CLEARED' ELSE 'PENDING' END AS payment_verification_status,
         MAX(CASE WHEN l.signatory_role = 'Guidance Counselor' THEN l.status END) AS guidance_status,
         MAX(CASE WHEN l.signatory_role = 'Librarian' THEN l.status END) AS librarian_status,
         MAX(CASE WHEN l.signatory_role = 'OSAS' THEN l.status END) AS osas_status,

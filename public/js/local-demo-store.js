@@ -640,7 +640,11 @@ function getStaffWorkspace(state, user) {
     queues.academicEndorsement = state.clearances.filter((record) => record.signatory_role === 'Program Head' && clearanceQueueIsActive(state, record.student_user_id)).map((record) => {
       const student = state.users.find((entry) => entry.id === record.student_user_id);
       const levelTwo = SIGNATORIES.slice(0, 4).map((signatory) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === signatory));
-      return { id: record.id, clearance_id: record.id, student_user_id: record.student_user_id, created_at: state.requests.filter((request) => request.student_user_id === record.student_user_id).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
+      const finance = state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === 'Cashier / Finance');
+      const studentRequests = state.requests.filter((request) => request.student_user_id === record.student_user_id && !isCancelled(request));
+      const paymentRequests = studentRequests.filter((request) => request.payment_proof_ref || request.payment_submitted_at || request.payment_status || request.payment_verified);
+      const paymentVerified = paymentRequests.every((request) => request.payment_verified === true || ['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase()));
+      return { id: record.id, clearance_id: record.id, student_user_id: record.student_user_id, created_at: studentRequests.sort((a, b) => new Date(a.created_at) - new Date(b.created_at))[0]?.created_at, full_name: student?.full_name, school_or_emp_id: student?.school_or_emp_id, program_level: student?.program_level, endorsement_status: record.status, finance_status: finance?.status || 'PENDING', payment_verification_status: paymentVerified ? 'CLEARED' : 'PENDING', guidance_status: levelTwo[0]?.status, librarian_status: levelTwo[1]?.status, osas_status: levelTwo[2]?.status, research_status: levelTwo[3]?.status, levelTwoComplete: levelTwo.length === 4 && levelTwo.every((item) => item?.status === 'CLEARED') };
     });
     sortRequestsFifo(queues.academicEndorsement);
   }
@@ -695,6 +699,16 @@ function clearanceAction(state, actor, id, status, remarks) {
   if (actor.role === 'Registrar' && status === 'CLEARED') {
     const blockers = SIGNATORIES.slice(0, 6).filter((role) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === role)?.status !== 'CLEARED');
     if (blockers.length) throw new LocalRuleError('The other six signatories must clear before Registrar sign-off.', 422, 'REGISTRAR_CLEARANCE_PREREQUISITE', blockers.map((signatoryRole) => ({ signatoryRole })));
+  }
+  if (actor.role === 'Program Head' && status === 'CLEARED') {
+    const levelTwo = SIGNATORIES.slice(0, 4).map((role) => state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === role));
+    const finance = state.clearances.find((item) => item.student_user_id === record.student_user_id && item.signatory_role === 'Cashier / Finance');
+    const paymentRequests = state.requests.filter((request) => request.student_user_id === record.student_user_id && !isCancelled(request)
+      && (request.payment_proof_ref || request.payment_submitted_at || request.payment_status || request.payment_verified));
+    const paymentsVerified = paymentRequests.every((request) => request.payment_verified === true || ['VERIFIED', 'PAID', 'PAYMENT VERIFIED'].includes(String(request.payment_status || '').toUpperCase()));
+    if (levelTwo.length !== 4 || levelTwo.some((item) => item?.status !== 'CLEARED') || finance?.status !== 'CLEARED' || !paymentsVerified) {
+      throw new LocalRuleError('Cashier / Finance approval, Guidance, Librarian, OSAS, Research clearance, and verification of attached request payments are required before endorsement.', 422, 'PROGRAM_HEAD_ENDORSEMENT_PREREQUISITE');
+    }
   }
   record.status = status;
   record.remarks = status === 'HOLD' ? String(remarks).trim() : null;

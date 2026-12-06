@@ -106,6 +106,30 @@ async function updateClearance({ clearanceId, actor, status, remarks = null }) {
     if (record.signatory_role === 'Registrar' && status === 'CLEARED') {
       await assertRegistrarMayClear(record.student_user_id, connection);
     }
+    if (record.signatory_role === 'Program Head' && status === 'CLEARED') {
+      const [prerequisites] = await connection.execute(
+        `SELECT signatory_role, status FROM clearance_records
+          WHERE student_user_id = ? AND signatory_role IN ('Guidance Counselor','Librarian','OSAS','Research','Cashier / Finance') FOR UPDATE`,
+        [record.student_user_id],
+      );
+      const statuses = new Map(prerequisites.map((item) => [item.signatory_role, item.status]));
+      const blockers = ['Guidance Counselor', 'Librarian', 'OSAS', 'Research', 'Cashier / Finance']
+        .filter((role) => statuses.get(role) !== 'CLEARED');
+      const [pendingPayments] = await connection.execute(
+        `SELECT id FROM document_requests WHERE student_user_id = ?
+          AND (payment_proof_ref IS NOT NULL OR payment_verified = 1 OR workflow_stage = 'PAYMENT_VERIFICATION')
+          AND (payment_verified IS NULL OR payment_verified <> 1) LIMIT 1 FOR UPDATE`,
+        [record.student_user_id],
+      );
+      if (pendingPayments.length) blockers.push('Payment verification');
+      if (blockers.length) {
+        const error = new Error('Cashier / Finance approval, Guidance, Librarian, OSAS, Research clearance, and verification of attached request payments are required before endorsement.');
+        error.status = 422;
+        error.code = 'PROGRAM_HEAD_ENDORSEMENT_PREREQUISITE';
+        error.details = blockers.map((signatoryRole) => ({ signatoryRole }));
+        throw error;
+      }
+    }
     await connection.execute(
       `UPDATE clearance_records SET status = ?, remarks = ?, acted_by_user_id = ? WHERE id = ?`,
       [status, status === 'HOLD' ? remarks.trim() : null, actor.id, clearanceId],
