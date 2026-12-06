@@ -86,6 +86,7 @@ function formObject(form) {
 }
 
 function showAuthenticated(appView, authView, user, callback, dashboard) {
+  window.dispatchEvent(new CustomEvent('cmdi:student-account-hydrating', { detail: { user } }));
   setVisible(authView, false);
   setVisible(appView, true);
   const greeting = document.getElementById('user-greeting');

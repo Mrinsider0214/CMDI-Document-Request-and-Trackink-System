@@ -17,8 +17,21 @@ let refreshTimer = null;
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
     const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-    return !['RELEASED', 'CANCELLED', 'CANCELED'].includes(status);
+    return Boolean(request.document_id) && !['RELEASED', 'CANCELLED', 'CANCELED'].includes(status);
   }) || null;
+}
+
+function resetStudentViews() {
+  snapshot = null;
+  activeTab = 'overview';
+  document.getElementById('request-success-modal')?.classList.add('hidden');
+  document.getElementById('user-greeting').textContent = '';
+  renderDashboard({ requests: [], clearances: [], kpis: { activeRequests: 0, readyForPickup: 0, queuedRequests: 0, clearedSignatories: 0 }, clearanceProgress: { cleared: 0, total: 7 } });
+  renderClearance([]);
+  renderPickup([]);
+  updateRequestEntryVisibility();
+  switchTab('overview');
+  wizardPromise?.then((wizard) => wizard?.resetDraft());
 }
 
 function updateRequestEntryVisibility() {
@@ -248,6 +261,13 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('focus', syncVisibleDashboard);
   document.addEventListener('visibilitychange', syncVisibleDashboard);
   initAuth(enterDashboard);
+  let hydratedStudentId = null;
+  // Clear cached views before another account's dashboard is hydrated.
+  window.addEventListener('cmdi:student-account-hydrating', (event) => {
+    if (hydratedStudentId !== null && String(hydratedStudentId) !== String(event.detail?.user?.id)) resetStudentViews();
+    hydratedStudentId = event.detail?.user?.id ?? null;
+  });
+  window.addEventListener('cmdi:student-logout', () => { hydratedStudentId = null; resetStudentViews(); });
   document.getElementById('sync-store')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;

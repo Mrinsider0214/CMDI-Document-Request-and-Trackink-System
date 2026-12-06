@@ -27,8 +27,9 @@ export function setSession(token, user) {
 }
 
 export function clearSession() {
-  sessionStorage.removeItem(TOKEN_KEY);
-  sessionStorage.removeItem(USER_KEY);
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('cmdi_student_')) sessionStorage.removeItem(key);
+  }
 }
 
 export function logout(reason = 'signed-out') {

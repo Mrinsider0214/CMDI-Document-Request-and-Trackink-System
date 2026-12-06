@@ -340,12 +340,6 @@ function register(portal, body) {
     strand_or_course: strandOrCourse, is_active: true,
   };
   state.users.push(user);
-  if (portal === 'student') {
-    for (const signatory_role of SIGNATORIES) state.clearances.push({
-      id: nextId(state, 'clearance'), student_user_id: user.id, signatory_role,
-      status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: new Date().toISOString(),
-    });
-  }
   addAudit(state, user, portal === 'student' ? 'STUDENT_REGISTERED' : 'STAFF_REGISTERED', 'user', user.id);
   writeStore(state);
   return { token: issueToken(portal, user), user: safeUser(user) };
@@ -430,8 +424,9 @@ function isCancelled(request) {
 }
 
 function clearanceQueueIsActive(state, studentUserId) {
-  const requests = state.requests.filter((request) => request.student_user_id === studentUserId);
-  return !requests.length || requests.some((request) => !isCancelled(request)
+  const requests = state.requests.filter((request) => request.student_user_id === studentUserId
+    && request.document_id && state.catalog.some((document) => document.id === Number(request.document_id)));
+  return requests.some((request) => !isCancelled(request)
     && String(request.workflow_stage || '').trim().toUpperCase() !== 'RELEASED');
 }
 
@@ -474,13 +469,9 @@ function sortRequestsFifo(records) {
 }
 
 function studentDashboard(state, user) {
-  const clearances = userClearances(state, user.id);
-  const requests = joinedRequests(state, user);
-  if (!requests.length && clearances.length === 7 && clearances.some((record) => record.status !== 'CLEARED')) {
-    requests.push({ id: `clearance-${user.id}`, student_user_id: user.id, document_name: 'Clearance in progress', tracking_code: 'Clearance session',
-      workflow_stage: 'CLEARANCE_CHECK', status: 'CLEARANCE_CHECK', created_at: clearances[0]?.updated_at, quantity: 1,
-      cleared_signatories: clearances.filter((record) => record.status === 'CLEARED').length, clearance_hold: clearances.some((record) => ['HOLD', 'ON HOLD'].includes(String(record.status).toUpperCase())), clearance_session: true });
-  }
+  const realRequests = joinedRequests(state, user).filter((request) => request.document_id && state.catalog.some((document) => document.id === Number(request.document_id)));
+  const requests = realRequests;
+  const clearances = requests.length ? userClearances(state, user.id) : [];
   const cleared = clearances.filter((record) => record.status === 'CLEARED').length;
   return {
     cutoff: evaluateCutoff(state.settings), clearances, requests,
@@ -586,9 +577,16 @@ function startStudentDraft(state, user, body) {
   const number = existing?.id || state.counters.request++;
   const now = new Date().toISOString();
   const draft = { ...(existing || {}), id: number, tracking_code: `CMDI-${new Date().getFullYear()}-${String(number + 100).padStart(6, '0')}`, student_user_id: user.id,
-    document_id: document.id, quantity: 1, purpose: '', workflow_stage: 'CLEARANCE_CHECK', status: 'CLEARANCE_CHECK', payment_status: null,
+    document_id: document.id, quantity: 1, purpose: '', workflow_stage: 'CLEARANCE_CHECK', status: 'Clearance on Process', payment_status: null,
     is_draft: true, created_at: existing?.created_at || now, updated_at: now };
   if (existing) Object.assign(existing, draft); else state.requests.push(draft);
+  const existingRoles = new Set(userClearances(state, user.id).map((record) => record.signatory_role));
+  for (const signatory_role of SIGNATORIES) {
+    if (!existingRoles.has(signatory_role)) state.clearances.push({
+      id: nextId(state, 'clearance'), student_user_id: user.id, signatory_role,
+      status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: now,
+    });
+  }
   writeStore(state);
   return { request: { id: draft.id, workflow_stage: draft.workflow_stage, tracking_code: draft.tracking_code } };
 }

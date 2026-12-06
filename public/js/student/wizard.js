@@ -227,6 +227,7 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
   }
 
   function resetDraft() {
+    resumedRequestId = null;
     form.reset();
     select.value = '';
     quantity.value = '1';

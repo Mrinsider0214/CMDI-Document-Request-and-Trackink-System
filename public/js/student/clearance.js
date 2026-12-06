@@ -29,7 +29,7 @@ export function renderClearance(records = []) {
   state.classList.add('hidden');
   document.getElementById('download-clearance').disabled = !allCleared;
   document.getElementById('clearance-download-status').textContent = !records.length
-    ? '0 clearance records. Records will appear after registration.'
+    ? '0 clearance records. Records will appear after you choose a document and start a request.'
     : allCleared
       ? 'All seven signatories are cleared. Your print-friendly copy is ready.'
       : records.filter((record) => record.status === 'CLEARED').length + ' of 7 signatories are cleared. The download becomes available when all seven are cleared.';
