@@ -1,0 +1,203 @@
+// guidanceClearanceClient.js
+const API_BASE = "/api/clearance/guidance";
+const CLEARANCE_API_BASE = "/api/clearance";
+const CACHE_KEY = "cmdi_guidance_clearance_cache";
+
+function readCache() {
+  try {
+    return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function writeCache(requestId, payload) {
+  const cache = readCache();
+  cache[requestId] = {
+    ...payload,
+    cached_at: new Date().toISOString(),
+  };
+  localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+}
+
+async function postJson(url, payload, action) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  let result;
+  try { result = await response.json(); } catch { result = null; }
+  if (!response.ok) {
+    throw new Error(responseMessage(result, `${action} failed (HTTP ${response.status})`));
+  }
+  return result;
+}
+
+function responseMessage(result, fallback) {
+  const candidates = [result?.error?.message, result?.error, result?.message, result?.data?.message];
+  return candidates.find((value) => typeof value === 'string' && value.trim()) || fallback;
+}
+
+export async function evaluateAllClearances(requestRecord) {
+  const result = await postJson(`${CLEARANCE_API_BASE}/evaluate-all`, requestRecord, "Clearance evaluation");
+  if (requestRecord?.request_id) writeCache(requestRecord.request_id, result);
+  return result;
+}
+
+export async function submitSignatoryHumanReview({
+  signatory_role,
+  request_id,
+  student_id,
+  decision,
+  reviewed_by,
+  notes,
+}) {
+  const role = String(signatory_role || "").trim().toUpperCase().replace(/[\s/-]+/g, "_")
+    .replace(/^GUIDANCE_COUNSELOR$/, "GUIDANCE")
+    .replace(/^CASHIER_FINANCE$/, "CASHIER");
+  const result = await postJson(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/human-review`, {
+    request_id,
+    student_id,
+    decision,
+    reviewed_by,
+    notes,
+  }, "Human clearance review");
+  writeCache(request_id, { evaluation: result.storage?.data, routing: { next_step: decision === "APPROVED" ? "ADVANCE_TO_NEXT_SIGNATORY" : "BLOCKED_STUDENT_RESOLUTION" }, storage: result.storage });
+  return result;
+}
+
+export async function getSignatoryChecklist({ signatory_role, request_id, student_id, document_type }) {
+  const role = String(signatory_role || "").trim().toUpperCase().replace(/[\s/-]+/g, "_")
+    .replace(/^GUIDANCE_COUNSELOR$/, "GUIDANCE")
+    .replace(/^CASHIER_FINANCE$/, "CASHIER");
+  const query = new URLSearchParams({ request_id, student_id, document_type });
+  const response = await fetch(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/checklist?${query}`);
+  let result;
+  try { result = await response.json(); } catch { result = null; }
+  if (!response.ok) throw new Error(responseMessage(result, `Checklist could not be loaded (HTTP ${response.status})`));
+  return result;
+}
+
+export async function getSignatoryStudentRecords(signatory_role) {
+  const role = String(signatory_role || '').trim().toUpperCase().replace(/[\s/-]+/g, '_')
+    .replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE')
+    .replace(/^CASHIER_FINANCE$/, 'CASHIER');
+  const response = await fetch(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/records`);
+  let result;
+  try { result = await response.json(); } catch { result = null; }
+  if (!response.ok) throw new Error(responseMessage(result, `Student records could not be loaded (HTTP ${response.status})`));
+  return result;
+}
+
+export async function saveSignatoryStudentRecord({
+  signatory_role,
+  student_id,
+  student_name,
+  institutional_email,
+  checked_keys,
+  checklist_json,
+  updated_by,
+}) {
+  const role = String(signatory_role || '').trim().toUpperCase().replace(/[\s/-]+/g, '_')
+    .replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE')
+    .replace(/^CASHIER_FINANCE$/, 'CASHIER');
+  return postJson(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/records`, {
+    student_id,
+    student_name,
+    institutional_email,
+    checked_keys,
+    checklist_json,
+    updated_by,
+  }, 'Saving signatory student record');
+}
+
+export async function saveSignatoryChecklist({
+  signatory_role,
+  request_id,
+  student_id,
+  document_type,
+  checked_keys,
+  checklist_json,
+  checked_by,
+  evaluate_ai = true,
+  agent_context = {},
+}) {
+  const role = String(signatory_role || "").trim().toUpperCase().replace(/[\s/-]+/g, "_")
+    .replace(/^GUIDANCE_COUNSELOR$/, "GUIDANCE")
+    .replace(/^CASHIER_FINANCE$/, "CASHIER");
+  return postJson(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/checklist`, {
+    request_id,
+    student_id,
+    document_type,
+    checked_keys,
+    checklist_json,
+    checked_by,
+    evaluate_ai,
+    agent_context,
+  }, "Saving checklist");
+}
+
+export async function evaluateGuidanceStep(requestRecord) {
+  try {
+    const response = await fetch(`${API_BASE}/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestRecord),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const result = await response.json();
+    writeCache(requestRecord.request_id, result);
+    return { ...result, from_cache: false };
+  } catch (err) {
+    const cached = readCache()[requestRecord.request_id];
+    if (cached) {
+      return { ...cached, from_cache: true, offline_error: err.message };
+    }
+    throw err;
+  }
+}
+
+export async function submitGuidanceHumanReview({
+  request_id,
+  student_id,
+  decision,
+  reviewed_by,
+  notes,
+}) {
+  const response = await fetch(`${API_BASE}/human-review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      request_id,
+      student_id,
+      decision,
+      reviewed_by,
+      notes,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to submit review (HTTP ${response.status})`);
+  }
+
+  const result = await response.json();
+  writeCache(request_id, {
+    evaluation: result.storage.data,
+    routing: {
+      guidance_status: decision === "APPROVED" ? "CLEARED" : "ON_HOLD_REJECTED",
+      next_step:
+        decision === "APPROVED"
+          ? "ADVANCE_TO_NEXT_SIGNATORY"
+          : "BLOCKED_STUDENT_RESOLUTION",
+      requires_human_action: false,
+    },
+    storage: result.storage,
+  });
+
+  return result;
+}

@@ -8,6 +8,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const db = require('./src/config/db');
+const { ensureSuperAdminAccount } = require('./src/services/superAdminSeedService');
 const errorHandler = require('./src/middleware/errorHandler');
 const studentAuthRoutes = require('./src/routes/studentAuth.routes');
 const adminAuthRoutes = require('./src/routes/adminAuth.routes');
@@ -15,6 +16,8 @@ const documentsRoutes = require('./src/routes/documents.routes');
 const studentRoutes = require('./src/routes/student.routes');
 const staffRoutes = require('./src/routes/staff.routes');
 const adminRoutes = require('./src/routes/admin.routes');
+const clearanceRoutes = require('./server/routes/clearanceRoutes');
+const registrarRoutes = require('./src/routes/registrar.routes');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -31,7 +34,9 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-      imgSrc: ["'self'", 'data:', 'blob:'],
+      'script-src': ["'self'", 'https://cdnjs.cloudflare.com', 'https://unpkg.com'],
+      'connect-src': ["'self'", 'http://localhost:3000', 'https://*.supabase.co', 'wss://*.supabase.co'],
+      'img-src': ["'self'", 'data:', 'blob:'],
       frameSrc: ["'self'", 'blob:'],
     },
   },
@@ -58,6 +63,8 @@ app.get('/api/health', async (req, res, next) => {
   }
 });
 
+app.get('/', (req, res) => res.sendFile(path.join(publicDirectory, 'student.html')));
+
 // Authentication endpoints receive a conservative baseline limiter.
 app.use('/api/auth', rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -73,6 +80,8 @@ app.use('/api/documents', documentsRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/clearance', clearanceRoutes);
+app.use('/api/registrar', registrarRoutes);
 
 app.use(express.static(publicDirectory, { index: false, dotfiles: 'deny', fallthrough: true }));
 app.use('/api', (req, res) => res.status(404).json({
@@ -84,6 +93,12 @@ app.use(errorHandler);
 if (require.main === module) {
   const server = app.listen(port, () => {
     process.stdout.write(`CMDI tracking server listening on port ${port} (${process.env.TZ || 'Asia/Manila'}).\n`);
+    if (db.isConfigured !== false) {
+      ensureSuperAdminAccount().catch((error) => {
+        const detail = error.code || error.message || 'connection failed';
+        process.stderr.write(`Warning: Super Admin startup upsert failed; MySQL-backed login may be unavailable. ${detail}\n`);
+      });
+    }
   });
 
   const shutdown = (signal) => {

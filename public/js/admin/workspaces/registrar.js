@@ -1,5 +1,6 @@
-import { apiRequest } from '../api.js';
-import { bindClearanceActions, clearanceTable, escapeHtml, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { apiRequest, getToken } from '../api.js';
+import { readRegistrarImport } from '../registrarImport.js';
+import { bindClearanceActions, clearanceTable, escapeHtml, filterUnresolvedClearances, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Registrar';
 export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
@@ -146,8 +147,8 @@ function render(container, data, activeFilter = 'ALL') {
     '<div class="panel-body"><div class="queue-summary"><strong>Cut-off:</strong> ' + escapeHtml(data.queueSettings?.cutoff_start || '08:30:00') + '–' + escapeHtml(data.queueSettings?.cutoff_end || '12:00:00') + ' Asia/Manila</div></div></section>';
 
   container.insertAdjacentHTML('beforeend', '<section class="panel" data-claim-panel><header class="panel-header"><div><h2 class="panel-title">Claims &amp; Release Counter</h2><p class="panel-description">Look up a ready claimant, verify their payment and clearances, prepare the document, then confirm release.</p></div></header><div class="panel-body"><form data-claim-form><label for="claim-code-input">Claim number or tracking / transaction code</label><div class="claim-verify-bar"><input id="claim-code-input" class="claim-search-input" data-claim-input autocomplete="off" placeholder="Type CLM-2026-0001 or CMDI-2026-000001"><button class="button button-primary" type="submit">Verify Claim</button><button class="button button-secondary" type="button" data-camera-scan>Scan with Camera</button></div></form><div data-camera-reader class="hidden"></div><p data-claim-message class="form-message" role="status" aria-live="polite"></p><div data-claim-result></div></div></section>');
-  const finalRecords = renderFinalRows(sortRequestsFifo(data.queues?.finalClearanceSignOff || []));
-  container.insertAdjacentHTML('beforeend', '<section class="panel" data-final-clearance-panel><header class="panel-header"><div><h2 class="panel-title">Final Clearance Sign-Off</h2><p class="panel-description">Review and clear FULL and DIPLOMA requests after their applicable prior signatories have signed off. Holds require itemized deficiency remarks.</p></div><span class="role-pill">' + finalRecords.length + ' records</span></header><div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible sign-offs</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Final Sign-Off</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(finalRecords) + '</tbody></table></div></section>');
+  const finalRecords = renderFinalRows(sortRequestsFifo(filterUnresolvedClearances(data.queues?.finalClearanceSignOff || [])));
+  container.insertAdjacentHTML('beforeend', '<section class="panel" data-final-clearance-panel><header class="panel-header"><div><h2 class="panel-title">Final Clearance Sign-Off</h2><p class="panel-description">Review and clear FULL and DIPLOMA requests after their applicable prior signatories have signed off. Holds require itemized deficiency remarks.</p></div><span class="role-pill">' + finalRecords.length + ' records</span></header><div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible sign-offs</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Final Sign-Off</button></div><div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Document Type</th><th scope="col">Status</th><th scope="col">Remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(finalRecords) + '</tbody></table></div></section>');
   buildRegistrarViews(container, data);
   bindClaimPanel(container);
   bindClearanceActions(container.querySelector('[data-final-clearance-panel]'), {
@@ -176,7 +177,11 @@ function render(container, data, activeFilter = 'ALL') {
     }, true);
     container.addEventListener('click', async (event) => {
       const navButton = event.target.closest('[data-registrar-view]');
-      if (navButton) { activateRegistrarView(container, navButton.dataset.registrarView); return; }
+      if (navButton) {
+        activateRegistrarView(container, navButton.dataset.registrarView);
+        if (navButton.dataset.registrarView === 'analytics') void loadRegistrarAnalytics(container);
+        return;
+      }
       const quickReprint = event.target.closest('[data-quick-reprint]');
       if (quickReprint) { await reprintDocument(container, quickReprint); return; }
       const quickClaim = event.target.closest('[data-quick-claim]');
@@ -232,9 +237,16 @@ function render(container, data, activeFilter = 'ALL') {
       event.preventDefault();
       await reprintDocument(container, { dataset: { code: row.dataset.releasedCode } });
     });
+    container.addEventListener('submit', (event) => {
+      if (event.target.matches('[data-analytics-import-form]')) void importRegistrarHistory(container, event);
+    });
+    container.addEventListener('change', (event) => {
+      if (event.target.matches('[data-analytics-granularity], [data-analytics-document], [data-analytics-source]')) void loadRegistrarAnalytics(container);
+    });
   } else {
     container.dataset.activeFilter = activeFilter;
   }
+  container.dispatchEvent(new CustomEvent('cmdi:registrar-rendered', { detail: { workspace: data } }));
 }
 
 function buildRegistrarViews(container, data) {
@@ -248,13 +260,16 @@ function buildRegistrarViews(container, data) {
   const layout = document.createElement('div'); layout.className = 'registrar-layout';
   const processingCount = (data.queues?.processing || []).filter((request) => !isReady(request) && request.workflow_stage !== 'RELEASED').length;
   const finalCount = (data.queues?.finalClearanceSignOff || []).length;
-  layout.innerHTML = '<aside class="registrar-sidebar" data-registrar-sidebar><button class="registrar-sidebar-toggle" type="button" data-sidebar-toggle aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Registrar workspace"><button class="registrar-nav-item" type="button" data-registrar-view="final" title="Final Clearance Sign-Off"><span class="registrar-nav-icon" aria-hidden="true">✓</span><span class="sidebar-label">Final Clearance Sign-Off</span><span class="registrar-count">' + finalCount + '</span></button><button class="registrar-nav-item is-active" type="button" data-registrar-view="processing" title="Document Processing"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Document Processing</span><span class="registrar-count">' + processingCount + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="claims" title="Claims & Release Counter"><span class="registrar-nav-icon" aria-hidden="true">▣</span><span class="sidebar-label">Claims &amp; Release Counter</span><span class="registrar-count">' + ready.length + '</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-view-panel="final"></section><section class="registrar-view" data-view-panel="processing" hidden></section><section class="registrar-view" data-view-panel="claims" hidden></section></div></div>';
+  layout.innerHTML = '<aside class="registrar-sidebar" data-registrar-sidebar><button class="registrar-sidebar-toggle" type="button" data-sidebar-toggle aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Registrar workspace"><button class="registrar-nav-item" type="button" data-registrar-view="final" title="Final Clearance Sign-Off"><span class="registrar-nav-icon" aria-hidden="true">✓</span><span class="sidebar-label">Final Clearance Sign-Off</span><span class="registrar-count">' + finalCount + '</span></button><button class="registrar-nav-item is-active" type="button" data-registrar-view="processing" title="Document Processing"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Document Processing</span><span class="registrar-count">' + processingCount + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="claims" title="Claims & Release Counter"><span class="registrar-nav-icon" aria-hidden="true">▣</span><span class="sidebar-label">Claims &amp; Release Counter</span><span class="registrar-count">' + ready.length + '</span></button><button class="registrar-nav-item" type="button" data-registrar-view="records" title="Records"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Records</span><span class="registrar-count" data-registrar-record-count>0</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-view-panel="final"></section><section class="registrar-view" data-view-panel="processing" hidden></section><section class="registrar-view" data-view-panel="claims" hidden></section><section class="registrar-view" data-view-panel="records" hidden></section></div></div>';
   container.append(layout);
+  layout.querySelector('nav[aria-label="Registrar workspace"]')?.insertAdjacentHTML('beforeend', '<button class="registrar-nav-item" type="button" data-registrar-view="analytics" title="Analytics &amp; Migration"><span class="registrar-nav-icon" aria-hidden="true">▥</span><span class="sidebar-label">Analytics &amp; Migration</span></button>');
+  layout.querySelector('.registrar-view-host')?.insertAdjacentHTML('beforeend', '<section class="registrar-view" data-view-panel="analytics" hidden></section>');
   layout.querySelector('[data-view-panel="final"]').append(finalPanel);
   layout.querySelector('[data-view-panel="processing"]').append(queuePanel);
   const claimsView = layout.querySelector('[data-view-panel="claims"]');
   claimsView.append(claimPanel);
   claimsView.insertAdjacentHTML('afterbegin', quickTransactionList(ready, released));
+  renderAnalyticsPanel(layout.querySelector('[data-view-panel="analytics"]'));
   layout.querySelector('[data-sidebar-toggle]').addEventListener('click', () => {
     const collapsed = layout.classList.toggle('is-collapsed');
     const toggle = layout.querySelector('[data-sidebar-toggle]');
@@ -270,8 +285,115 @@ function quickTransactionList(ready, released) {
   return '<section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Ready for Claim</h2><p class="panel-description">Claim Number and QR Code are ready for verification and release.</p></div><span class="role-pill">' + ready.length + ' waiting</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim / QR / Tracking</th><th>Ready since</th><th>Action</th></tr></thead><tbody>' + rows(ready) + '</tbody></table></div></section><section class="panel registrar-quick-list"><header class="panel-header"><div><h2 class="panel-title">Recently Released</h2><p class="panel-description">Released transactions remain available for authorized reprints.</p></div><span class="role-pill">' + released.length + ' recent</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>Document</th><th>Claim Number</th><th>Released</th><th>Action</th></tr></thead><tbody>' + rows(released, true) + '</tbody></table></div></section>';
 }
 
+function renderAnalyticsPanel(panel) {
+  panel.innerHTML = '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Registrar Analytics &amp; Historical Migration</h2><p class="panel-description">Historical imports are stored separately from active requests and release queues.</p></div></header>'
+    + '<div class="table-toolbar analytics-controls"><label>Granularity <select data-analytics-granularity><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option><option value="yearly">Yearly</option></select></label>'
+    + '<label>Document Type <select data-analytics-document><option value="ALL">All Documents</option></select></label>'
+    + '<label>Data Source <select data-analytics-source><option value="all">All Records</option><option value="migrated">Migrated Archive</option><option value="live">Live Requests</option></select></label></div>'
+    + '<div class="registrar-kpi-grid" data-analytics-kpis></div><p class="analytics-meta" data-analytics-meta></p><div class="analytics-chart-wrap"><h3>Transactions over time</h3><div data-analytics-chart><div class="state">Choose filters to load analytics.</div></div></div>'
+    + '<h3 class="analytics-table-title">Period Breakdown</h3><div class="table-wrap"><table class="data-table"><thead><tr><th>Period</th><th>Requests</th><th>Documents</th><th>Fees (PHP)</th><th>Delay Rate</th></tr></thead><tbody data-analytics-rows></tbody></table></div></section>'
+    + '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Import Historical Transactions</h2><p class="panel-description">Upload an Excel workbook or CSV. XLSX imports prefer the Full_AY_Transactions worksheet.</p></div></header>'
+    + '<form class="panel-body analytics-import-form" data-analytics-import-form><label for="registrar-history-file">Excel or CSV file</label><div class="workspace-toolbar"><input id="registrar-history-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required><button class="button button-primary" type="submit">Import Historical Data</button></div><p class="form-message" data-import-message role="status" aria-live="polite"></p></form></section>';
+}
+
+async function registrarApi(path, { method = 'GET', body, file } = {}) {
+  const token = getToken();
+  if (!token || token.startsWith('cmdi-local:')) return apiRequest(path, { method, body });
+  const headers = { Authorization: `Bearer ${token}` };
+  let payload = body;
+  if (file) { payload = new FormData(); payload.append('file', file, file.name); }
+  else if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`/api${path}`, { method, headers, body: file ? payload : body === undefined ? undefined : JSON.stringify(body) });
+  let result = {};
+  try { result = await response.json(); } catch { /* Report the HTTP status below. */ }
+  if (!response.ok) throw new Error(result?.error?.message || result?.message || `Request failed (${response.status}).`);
+  return result?.data || result;
+}
+
+function analyticsChart(series = []) {
+  if (!series.length) return '<div class="state state-empty">No transactions match these filters.</div>';
+  const width = 780; const height = 250; const left = 48; const right = 12; const top = 14; const bottom = 46;
+  const innerWidth = width - left - right; const innerHeight = height - top - bottom;
+  const max = Math.max(1, ...series.map((item) => Number(item.transactionsCount) || 0));
+  const slot = innerWidth / series.length; const bar = Math.max(3, Math.min(26, slot * .62));
+  const bars = series.map((item, index) => {
+    const amount = Number(item.transactionsCount) || 0;
+    const barHeight = amount / max * innerHeight;
+    const x = left + index * slot + (slot - bar) / 2;
+    const y = top + innerHeight - barHeight;
+    const label = series.length <= 12 || index % Math.ceil(series.length / 12) === 0 ? item.period : '';
+    return `<g><title>${escapeHtml(item.period)}: ${amount} requests; ${Number(item.delayedCount) || 0} delayed</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bar.toFixed(1)}" height="${Math.max(1, barHeight).toFixed(1)}" rx="3" fill="#1f6f8b"/><text x="${(x + bar / 2).toFixed(1)}" y="${height - 23}" text-anchor="middle" class="analytics-axis-label">${escapeHtml(label)}</text></g>`;
+  }).join('');
+  const grid = [0, .5, 1].map((fraction) => {
+    const y = top + innerHeight * (1 - fraction);
+    return `<line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}" stroke="#dce4eb"/><text x="${left - 8}" y="${y + 4}" text-anchor="end" class="analytics-axis-label">${Math.round(max * fraction)}</text>`;
+  }).join('');
+  return `<svg class="registrar-analytics-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Requests by period bar chart">${grid}${bars}</svg><p class="chart-legend"><span></span> Requests per period</p>`;
+}
+
+function moneyPhp(value) { return Number(value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+function renderRegistrarAnalytics(container, data) {
+  const summary = data.kpis || data.summary || {};
+  container.querySelector('[data-analytics-kpis]').innerHTML = [
+    ['Total Requests', Number(summary.totalTransactions || 0).toLocaleString('en-PH')],
+    ['Total Documents Requested', Number(summary.totalDocuments || 0).toLocaleString('en-PH')],
+    ['Total Fees PHP', `₱${moneyPhp(summary.totalFeesPhp)}`],
+    ['Delay Rate', `${Number(summary.delayRatePct || 0).toFixed(2)}%`],
+    ['Peak Period', summary.peakPeriod || '—'],
+  ].map(([label, value]) => `<article class="registrar-kpi"><span>${label}</span><strong>${escapeHtml(value)}</strong></article>`).join('');
+  container.querySelector('[data-analytics-meta]').textContent = `Average bundle size: ${Number(summary.avgBundleSize || 0).toFixed(2)} · Peak period: ${summary.peakPeriod || '—'}`;
+  container.querySelector('[data-analytics-chart]').innerHTML = analyticsChart(data.series || []);
+  const body = container.querySelector('[data-analytics-rows]');
+  const breakdown = data.breakdown || data.series || [];
+  body.innerHTML = breakdown.length ? breakdown.map((row) => `<tr><td>${escapeHtml(row.period)}</td><td>${Number(row.transactionsCount || 0).toLocaleString('en-PH')}</td><td>${Number(row.documentsCount || 0).toLocaleString('en-PH')}</td><td>₱${moneyPhp(row.feesPhp)}</td><td>${Number(row.delayRatePct || 0).toFixed(2)}%</td></tr>`).join('')
+    : '<tr><td colspan="5" class="state state-empty">No transactions match these filters.</td></tr>';
+  const documentSelect = container.querySelector('[data-analytics-document]');
+  const previous = documentSelect.value || 'ALL';
+  const options = ['<option value="ALL">All Documents</option>', ...(data.documentTypes || []).map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`), ...Array.from({ length: 15 }, (_, index) => `Doc_${['Certification','Good_Moral','Copy_of_Grades','COR','Certified_True_Copy','TOR_Regular','Form_137','Diploma','Honorable_Dismissal','Request_Letter','CAV_CHED','TOR_Courier','CAV_Internal','Photocopy','Units_Earned'][index]}`).map((key) => `<option value="${key}">${key.replace('Doc_', '').replaceAll('_', ' ')}</option>`)];
+  documentSelect.innerHTML = [...new Set(options)].join('');
+  if ([...documentSelect.options].some((option) => option.value === previous)) documentSelect.value = previous;
+}
+
+async function loadRegistrarAnalytics(container) {
+  const panel = container.querySelector('[data-view-panel="analytics"]');
+  if (!panel) return;
+  const params = new URLSearchParams({
+    granularity: panel.querySelector('[data-analytics-granularity]')?.value || 'monthly',
+    documentType: panel.querySelector('[data-analytics-document]')?.value || 'ALL',
+    source: panel.querySelector('[data-analytics-source]')?.value || 'all',
+  });
+  panel.querySelector('[data-analytics-chart]').innerHTML = '<div class="state">Loading analytics…</div>';
+  try { renderRegistrarAnalytics(panel, await registrarApi(`/registrar/analytics?${params}`)); }
+  catch (error) { panel.querySelector('[data-analytics-chart]').innerHTML = `<div class="state state-error" role="alert">${escapeHtml(error.message || 'Analytics could not be loaded.')}</div>`; }
+}
+
+async function importRegistrarHistory(container, event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = form.querySelector('input[type="file"]');
+  const message = form.querySelector('[data-import-message]');
+  const button = form.querySelector('[type="submit"]');
+  const file = input.files?.[0];
+  if (!file) { message.textContent = 'Choose an Excel or CSV file to import.'; return; }
+  button.disabled = true; message.textContent = 'Reading historical transactions…';
+  try {
+    let result;
+    const token = getToken();
+    if (token && !token.startsWith('cmdi-local:')) result = await registrarApi('/registrar/migration/import', { method: 'POST', file });
+    else {
+      const rows = await readRegistrarImport(file);
+      result = await registrarApi('/registrar/migration/import', { method: 'POST', body: { filename: file.name, rows } });
+    }
+    message.textContent = `Import complete: ${result.inserted || 0} inserted, ${result.updated || 0} updated, ${result.skipped || 0} skipped.`;
+    input.value = '';
+    await loadRegistrarAnalytics(container);
+  } catch (error) { message.textContent = error.message || 'Historical transactions could not be imported.'; }
+  finally { button.disabled = false; }
+}
+
 function activateRegistrarView(container, name) {
-  if (!['final', 'processing', 'claims'].includes(name)) name = 'processing';
+  if (!['final', 'processing', 'claims', 'records', 'analytics'].includes(name)) name = 'processing';
   container.dataset.registrarView = name;
   container.querySelectorAll('[data-view-panel]').forEach((view) => { view.hidden = view.dataset.viewPanel !== name; });
   container.querySelectorAll('[data-registrar-view]').forEach((button) => button.classList.toggle('is-active', button.dataset.registrarView === name));

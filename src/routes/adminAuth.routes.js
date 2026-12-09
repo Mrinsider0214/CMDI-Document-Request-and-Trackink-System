@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { body } = require('express-validator');
 const db = require('../config/db');
-const { STAFF_ROLES, EMAIL_PATTERN } = require('../config/constants');
+const { REGISTRABLE_STAFF_ROLES, STAFF_ROLES, EMAIL_PATTERN } = require('../config/constants');
 const { validateInstitutionalEmail, passwordRules } = require('../middleware/validate');
 const { writeAuditLog } = require('../services/auditService');
 const validateRequest = require('../middleware/validate');
@@ -29,8 +29,8 @@ router.post('/register', [
   body('full_name').isString().trim().isLength({ min: 2, max: 160 }),
   body('school_or_emp_id').isString().trim().isLength({ min: 1, max: 64 }),
   validateInstitutionalEmail(),
-  body('role').isString().isIn(STAFF_ROLES).withMessage('Select one of the eight permitted staff roles.'),
-  ...passwordRules(),
+  body('role').isString().isIn(REGISTRABLE_STAFF_ROLES).withMessage('Select an available staff role.'),
+  passwordRules(),
   body('confirm_password').isString().custom((value, { req }) => value === req.body.password).withMessage('Passwords must match.'),
 ], validateRequest, asyncRoute(async (req, res) => {
   const email = String(req.body.email).trim().toLowerCase();

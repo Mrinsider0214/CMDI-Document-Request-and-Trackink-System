@@ -37,7 +37,7 @@ const registrationValidators = [
   validateInstitutionalEmail(),
   body('program_level').isIn(PROGRAM_LEVELS),
   body('strand_or_course').isString().trim().isLength({ min: 1, max: 120 }),
-  ...passwordRules(),
+  passwordRules(),
   body('confirm_password').isString().custom((value, { req }) => value === req.body.password).withMessage('Passwords must match.'),
 ];
 

@@ -3,3 +3,7 @@ node_modules/
 uploads/
 npm-debug.log*
 yarn-debug.log*
+
+# Local datasets & migration scripts
+*.xlsx
+*.csv

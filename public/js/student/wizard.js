@@ -40,7 +40,7 @@ function validateFile(input, label) {
   return '';
 }
 
-export async function initWizard({ getClearances, getActiveRequest, onRequestCreated, onDraftStarted }) {
+export async function initWizard({ getClearances, getActiveRequest, onRequestCreated, onDraftStarted, onClearanceEvaluation }) {
   const state = document.getElementById('wizard-state');
   const form = document.getElementById('request-form');
   const select = document.getElementById('document-id');
@@ -231,7 +231,12 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
     submitButton.classList.toggle('hidden', index !== 4);
     documentObject('wizard-help').textContent = 'Step ' + index + ' of 4 · ' + STEPS[index - 1];
     setMessage('');
-    if (index === 2) renderPrerequisite();
+    if (index === 2) {
+      renderPrerequisite();
+      const request = getActiveRequest?.();
+      const selected = currentDocument();
+      if (request && selected) void onClearanceEvaluation?.(request, selected);
+    }
     if (index === 3) renderFeeSummary();
   }
 

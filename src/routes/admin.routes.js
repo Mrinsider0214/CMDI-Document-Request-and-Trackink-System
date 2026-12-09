@@ -6,10 +6,168 @@ const authenticateJWT = require('../middleware/authenticateJWT');
 const requirePortal = require('../middleware/requirePortal');
 const requireRoles = require('../middleware/requireRoles');
 const { writeAuditLog } = require('../services/auditService');
+const {
+  provisionStudentSignatoryRecords,
+  updateStudentSignatoryIdentity,
+  deleteStudentSignatoryRecords,
+  syncCmdiStudentIdentity,
+} = require('../../server/services/clearanceDecisionRepo');
+const { reevaluateAllActiveRequestsForStudent } = require('../../server/services/multiSignatoryWorkflowService');
+const { EMAIL_PATTERN, PROGRAM_LEVELS } = require('../config/constants');
 
 const router = express.Router();
 const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
-router.use(authenticateJWT, requirePortal('staff'), requireRoles('I.T.'));
+router.use(authenticateJWT, requirePortal('staff'));
+
+function validateStudentMaster(body) {
+  const fullName = String(body?.full_name || '').trim();
+  const studentId = String(body?.student_id || '').trim();
+  const email = String(body?.institutional_email || '').trim().toLowerCase();
+  const level = String(body?.program_level || '').trim().toUpperCase();
+  const program = String(body?.program || '').trim();
+  if (fullName.length < 2 || fullName.length > 160 || !studentId || studentId.length > 64
+      || !EMAIL_PATTERN.test(email) || !PROGRAM_LEVELS.includes(level) || program.length > 120) {
+    const error = new Error('Provide a valid full name, unique student ID, @cmdi.edu.ph email, and academic level.');
+    error.status = 400; error.code = 'INVALID_STUDENT_MASTER_RECORD'; throw error;
+  }
+  return { full_name: fullName, student_id: studentId, institutional_email: email, program_level: level, program: program || null };
+}
+
+router.get('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), asyncRoute(async (req, res) => {
+  const [students] = await db.execute(
+    `SELECT sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email,
+            sm.program_level, sm.program, sm.created_at, sm.updated_at,
+            COUNT(DISTINCT CASE WHEN cr.status = 'CLEARED' THEN cr.signatory_role END) AS signatories_cleared
+       FROM student_master_records sm
+       LEFT JOIN clearance_records cr ON cr.student_user_id = sm.user_id
+      WHERE sm.is_active = 1
+      GROUP BY sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email,
+               sm.program_level, sm.program, sm.created_at, sm.updated_at
+      ORDER BY sm.full_name ASC`,
+  );
+  return res.json({ success: true, data: { students: students.map((student) => ({
+    ...student, signatories_cleared: Number(student.signatories_cleared || 0), signatories_total: 7,
+  })) } });
+}));
+
+router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), asyncRoute(async (req, res) => {
+  const student = validateStudentMaster(req.body);
+  const connection = await db.getConnection();
+  let saved;
+  try {
+    await connection.beginTransaction();
+    const [matches] = await connection.execute(
+      `SELECT id, portal_type FROM users
+        WHERE school_or_emp_id = ? OR email = ? LIMIT 1 FOR UPDATE`,
+      [student.student_id, student.institutional_email],
+    );
+    const linkedUser = matches[0];
+    if (linkedUser && linkedUser.portal_type !== 'student') {
+      const error = new Error('The student ID or email is already assigned to a staff account.');
+      error.status = 409; error.code = 'STUDENT_IDENTITY_CONFLICT'; throw error;
+    }
+    let userId = linkedUser?.id || null;
+    if (linkedUser) {
+      await connection.execute('UPDATE users SET full_name = ?, school_or_emp_id = ?, email = ?, program_level = ?, strand_or_course = ? WHERE id = ?',
+        [student.full_name, student.student_id, student.institutional_email, student.program_level, student.program, userId]);
+    }
+    const [insert] = await connection.execute(
+      `INSERT INTO student_master_records
+       (user_id, full_name, student_id, institutional_email, program_level, program, created_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [userId, student.full_name, student.student_id, student.institutional_email, student.program_level, student.program, req.user.id],
+    );
+    saved = { id: Number(insert.insertId), ...student, user_id: userId };
+    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_CREATED', targetType: 'student_master_record', targetId: saved.id,
+      details: { studentId: student.student_id, linkedUserId: userId } }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') { error.status = 409; error.code = 'STUDENT_MASTER_DUPLICATE'; error.message = 'Student ID or institutional email already exists.'; }
+    throw error;
+  } finally { connection.release(); }
+  await provisionStudentSignatoryRecords({ ...student, student_name: student.full_name, updated_by: req.user.fullName || req.user.email });
+  await syncCmdiStudentIdentity({ ...student, student_name: student.full_name, old_email: student.institutional_email });
+  const reevaluations = await reevaluateAllActiveRequestsForStudent(student.student_id);
+  return res.status(201).json({ success: true, data: { student: { ...saved, signatories_cleared: 0, signatories_total: 7 }, reevaluations } });
+}));
+
+const updateStudentMasterRecord = asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: { code: 'INVALID_STUDENT_ID', message: 'Student record ID is invalid.' } });
+  const next = validateStudentMaster(req.body);
+  const connection = await db.getConnection();
+  let saved;
+  let prior;
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute('SELECT * FROM student_master_records WHERE id = ? AND is_active = 1 FOR UPDATE', [req.params.id]);
+    prior = rows[0];
+    if (!prior) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
+    const [matches] = await connection.execute(
+      `SELECT id FROM users WHERE (school_or_emp_id = ? OR email = ?) AND id <> COALESCE(?, 0) LIMIT 1 FOR UPDATE`,
+      [next.student_id, next.institutional_email, prior.user_id],
+    );
+    if (matches.length) { const error = new Error('Student ID or institutional email is already assigned to another student account.'); error.status = 409; error.code = 'STUDENT_IDENTITY_CONFLICT'; throw error; }
+    const [linked] = await connection.execute(
+      `SELECT id FROM users WHERE portal_type = 'student' AND (id = ? OR school_or_emp_id = ? OR email = ?) LIMIT 1 FOR UPDATE`,
+      [prior.user_id || 0, prior.student_id, prior.institutional_email],
+    );
+    const userId = linked[0]?.id || null;
+    if (userId) await connection.execute(
+      'UPDATE users SET full_name = ?, school_or_emp_id = ?, email = ?, program_level = ?, strand_or_course = ? WHERE id = ?',
+      [next.full_name, next.student_id, next.institutional_email, next.program_level, next.program, userId],
+    );
+    await connection.execute(
+      `UPDATE student_master_records SET user_id = ?, full_name = ?, student_id = ?, institutional_email = ?, program_level = ?, program = ? WHERE id = ?`,
+      [userId, next.full_name, next.student_id, next.institutional_email, next.program_level, next.program, req.params.id],
+    );
+    saved = { id: Number(req.params.id), ...next, user_id: userId };
+    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_UPDATED', targetType: 'student_master_record', targetId: req.params.id,
+      details: { before: { studentId: prior.student_id, email: prior.institutional_email }, after: { studentId: next.student_id, email: next.institutional_email } } }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') { error.status = 409; error.code = 'STUDENT_MASTER_DUPLICATE'; error.message = 'Student ID or institutional email already exists.'; }
+    throw error;
+  } finally { connection.release(); }
+  await updateStudentSignatoryIdentity({ old_student_id: prior.student_id, ...next, student_name: next.full_name, updated_by: req.user.fullName || req.user.email });
+  await syncCmdiStudentIdentity({ old_student_id: prior.student_id, old_email: prior.institutional_email, ...next, student_name: next.full_name });
+  const reevaluations = await reevaluateAllActiveRequestsForStudent(next.student_id);
+  return res.json({ success: true, data: { student: saved, reevaluations } });
+});
+router.patch('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), updateStudentMasterRecord);
+router.put('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), updateStudentMasterRecord);
+
+router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: { code: 'INVALID_STUDENT_ID', message: 'Student record ID is invalid.' } });
+  const connection = await db.getConnection();
+  let student;
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute('SELECT * FROM student_master_records WHERE id = ? AND is_active = 1 FOR UPDATE', [req.params.id]);
+    student = rows[0];
+    if (!student) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
+    if (student.user_id) await connection.execute('UPDATE users SET is_active = 0 WHERE id = ? AND portal_type = \'student\'', [student.user_id]);
+    if (student.user_id) await connection.execute(
+      `UPDATE clearance_records SET status = 'HOLD', remarks = 'Student ID not Found', acted_by_user_id = NULL
+        WHERE student_user_id = ? AND EXISTS (
+          SELECT 1 FROM document_requests r WHERE r.student_user_id = clearance_records.student_user_id
+            AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
+        )`, [student.user_id],
+    );
+    await connection.execute('DELETE FROM student_master_records WHERE id = ?', [req.params.id]);
+    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_DELETED', targetType: 'student_master_record', targetId: req.params.id,
+      details: { studentId: student.student_id, linkedUserId: student.user_id } }, connection);
+    await connection.commit();
+  } catch (error) { await connection.rollback(); throw error; }
+  finally { connection.release(); }
+  await deleteStudentSignatoryRecords(student.student_id);
+  await syncCmdiStudentIdentity({ old_student_id: student.student_id, old_email: student.institutional_email, deleted: true });
+  const reevaluations = await reevaluateAllActiveRequestsForStudent(student.student_id, { studentNotFound: true });
+  return res.json({ success: true, data: { deleted: true, reevaluations } });
+}));
+
+router.use(requireRoles('I.T.'));
 
 router.get('/settings', asyncRoute(async (req, res) => {
   const [rows] = await db.execute('SELECT id, cutoff_start, cutoff_end, peak_season_tor, updated_at FROM system_settings WHERE id = 1');

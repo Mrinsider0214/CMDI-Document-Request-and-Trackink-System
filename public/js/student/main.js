@@ -1,5 +1,7 @@
 import { initAuth } from './auth.js';
-import { apiRequest, refreshSharedStore } from './api.js';
+import { apiRequest, refreshSharedStore, getSessionUser } from './api.js';
+import { evaluateAllClearances } from '../guidanceClearanceClient.js';
+import { getStudentClearanceFlags, syncClearanceAgentResults } from '../local-demo-store.js';
 import {
   renderDashboard, renderDashboardLoading, showDashboardError, updateManilaClock,
 } from './dashboard.js';
@@ -9,10 +11,89 @@ import {
 import { initWizard } from './wizard.js';
 import { renderPickup, setPickupLoading, showPickupError } from './pickup.js';
 
+const studentUrl = new URL(window.location.href);
+if (studentUrl.searchParams.has('email') || studentUrl.searchParams.has('password')) {
+  studentUrl.searchParams.delete('email');
+  studentUrl.searchParams.delete('password');
+  window.history.replaceState(window.history.state, '', `${studentUrl.pathname}${studentUrl.search}${studentUrl.hash}`);
+}
+
 let snapshot = null;
 let wizardPromise = null;
 let activeTab = 'overview';
 let refreshTimer = null;
+const clearanceEvaluationsInFlight = new Map();
+
+const clearanceStudentFlags = {
+  has_open_guidance_hold: false,
+  pending_counseling_sessions: 0,
+  disciplinary_status: 'CLEAR',
+  has_financial_hold: false,
+  unpaid_balance: 0,
+  has_pending_promissory_note: false,
+  unverified_scholarship: false,
+  has_academic_hold: false,
+  academic_status: 'CLEAR',
+  incomplete_grades_count: 0,
+  curriculum_audit_needed: false,
+  overdue_books_count: 0,
+  library_fines: 0,
+  pending_book_inspection: false,
+  has_osas_hold: false,
+  unreturned_school_property: false,
+  pending_community_service_hours: 0,
+  exit_survey_incomplete: false,
+  research_exempt: false,
+  missing_final_manuscript: false,
+  pending_plagiarism_check: false,
+  pending_adviser_signoff: false,
+  missing_admission_credentials: false,
+  record_discrepancy_flag: false,
+};
+
+async function evaluateStudentClearance(request, documentRecord) {
+  if (!request?.id || !documentRecord) return null;
+  const key = String(request.id);
+  if (clearanceEvaluationsInFlight.has(key)) return clearanceEvaluationsInFlight.get(key);
+  const user = getSessionUser() || {};
+  const documentCode = String(documentRecord.code || documentRecord.name || '').toUpperCase();
+  const documentType = documentCode.includes('FORM') && documentCode.includes('137') ? 'FORM_137'
+    : documentCode.includes('TOR') ? 'TOR'
+      : documentCode.includes('DIPLOMA') ? 'DIPLOMA' : documentCode.replace(/[^A-Z0-9]+/g, '_');
+  const evaluation = (async () => {
+    try {
+      const studentData = await getStudentClearanceFlags(request.id);
+      const flags = Object.fromEntries(Object.entries(clearanceStudentFlags).map(([field, fallback]) => [
+        field, studentData[field] ?? request[field] ?? user[field] ?? fallback,
+      ]));
+      const result = await evaluateAllClearances({
+        ...flags,
+        request_id: request.id,
+        student_id: studentData.school_or_emp_id || studentData.student_id || user.schoolOrEmpId || request.school_or_emp_id || request.student_id || request.student_user_id || user.id,
+        document_type: documentType,
+        checklists: studentData.checklists || {},
+        signatory_student_records: studentData.signatory_student_records || {},
+        prior_signatory_records: studentData.prior_signatory_records || [],
+      });
+      const clearances = await syncClearanceAgentResults(request.id, result);
+      if (snapshot && String(activeStudentRequest()?.id) === key) {
+        snapshot.clearances = clearances;
+        renderClearance(clearances, activeStudentRequest());
+        const wizard = await wizardPromise;
+        wizard?.refreshClearances();
+      }
+      return result;
+    } catch (error) {
+      const description = document.getElementById('prerequisite-message');
+      if (description) description.textContent = 'Clearance evaluation could not be loaded: ' + (error.message || 'Please try again.');
+      return null;
+    } finally {
+      clearanceEvaluationsInFlight.delete(key);
+    }
+  })();
+  clearanceEvaluationsInFlight.set(key, evaluation);
+  return evaluation;
+}
 
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
@@ -161,6 +242,7 @@ function ensureWizard() {
   wizardPromise = initWizard({
     getClearances: () => snapshot?.clearances || [],
     getActiveRequest: activeStudentRequest,
+    onClearanceEvaluation: evaluateStudentClearance,
     onDraftStarted: () => refreshDashboard(),
     onRequestCreated: async (result) => {
       await refreshDashboard().catch(() => {});

@@ -1,17 +1,20 @@
-import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { apiRequest, getSessionUser } from '../api.js';
+import { submitSignatoryHumanReview } from '../../guidanceClearanceClient.js';
+import { syncHumanClearanceDecision } from '../../local-demo-store.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Guidance Counselor';
 export const subtitle = 'Guidance clearance decisions and Good Moral Certificate processing.';
 
 function render(container, data) {
-  const clearances = sortRequestsFifo(data.queues?.clearance || []);
+  const clearances = sortRequestsFifo(filterUnresolvedClearances(data.queues?.clearance || []));
   const goodMoral = sortRequestsFifo(data.queues?.goodMoralProcessing || []);
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Guidance clearance queue</h2><p class="panel-description">Approve or place a documented hold on Guidance Counselor clearance records.</p></div><span class="role-pill">' + clearances.length + ' records</span></header>' +
     '<div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Approve / Clear</button><input type="search" data-clearance-filter placeholder="Search name or ID" aria-label="Search guidance clearance records"></div>' +
-    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Deficiency remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody id="guidance-clearance-rows">' + clearanceTable(clearances) + '</tbody></table></div></section>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Document Type</th><th scope="col">Status</th><th scope="col">Deficiency remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody id="guidance-clearance-rows">' + clearanceTable(clearances) + '</tbody></table></div></section>' +
+    '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">AI Guidance review queue</h2><p class="panel-description">Review escalated guidance decisions.</p></div></header><div data-ai-guidance-queue><div class="loading-state">Loading review queue…</div></div></section>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Good Moral Certificate queue</h2><p class="panel-description">Start document preparation after payment has been verified. The document is printable when ready for claim.</p></div><span class="role-pill">' + goodMoral.length + ' requests</span></header>' +
     (goodMoral.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking code</th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Stage</th><th scope="col">Submitted</th><th scope="col">Payment</th><th scope="col">Action</th></tr></thead><tbody>' +
       goodMoral.map((request) => {
@@ -25,6 +28,7 @@ function render(container, data) {
     templates: ['Pending guidance requirement', 'Required counseling follow-up', 'Other deficiency — add details below'],
     reload: () => load(container),
   });
+  loadAiGuidanceQueue(container);
   if (!container.dataset.guidanceBound) {
     container.dataset.guidanceBound = 'true';
     container.addEventListener('input', (event) => {
@@ -49,6 +53,61 @@ function render(container, data) {
         button.disabled = false;
       }
     });
+  }
+}
+
+async function loadAiGuidanceQueue(container) {
+  const target = container.querySelector('[data-ai-guidance-queue]');
+  if (!target) return;
+  if (!target.dataset.reviewBound) {
+    target.dataset.reviewBound = 'true';
+    target.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-ai-review]');
+      if (!button) return;
+      const items = target.guidanceQueueItems || [];
+      const item = items[Number(button.dataset.index)];
+      if (!item) return;
+      button.disabled = true;
+      try {
+        const user = getSessionUser();
+        const decision = button.dataset.aiReview;
+        const reviewedBy = user?.fullName || 'Guidance Counselor';
+        const notes = decision === 'APPROVED' ? 'Approved after counselor review.' : 'Rejected after counselor review.';
+        await submitSignatoryHumanReview({
+          signatory_role: 'GUIDANCE',
+          request_id: item.request_id,
+          student_id: item.student_id,
+          decision,
+          reviewed_by: reviewedBy,
+          notes,
+        });
+        await syncHumanClearanceDecision({
+          requestId: item.request_id,
+          studentId: item.student_id,
+          signatoryRole: 'Guidance Counselor',
+          decision,
+          reviewedBy,
+          reviewerId: user?.id,
+          notes,
+        });
+        items.splice(Number(button.dataset.index), 1);
+        await loadAiGuidanceQueue(container);
+      } catch (error) {
+        setNotice(container, error.message || 'The Guidance review could not be submitted.', 'error');
+        button.disabled = false;
+      }
+    });
+  }
+  try {
+    const response = await fetch('/api/clearance/guidance/review-queue');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { items = [] } = await response.json();
+    target.guidanceQueueItems = items;
+    target.innerHTML = items.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>Request</th><th>Student ID</th><th>Reasons</th><th>Actions</th></tr></thead><tbody>' + items.map((item, index) =>
+      '<tr data-ai-review-row="' + index + '"><td>' + escapeHtml(item.request_id) + '</td><td>' + escapeHtml(item.student_id) + '</td><td>' + escapeHtml((item.reasons || []).join(' · ')) + '</td><td class="cell-actions"><button type="button" class="button button-primary button-small" data-ai-review="APPROVED" data-index="' + index + '">Approve</button> <button type="button" class="button button-secondary button-small" data-ai-review="REJECTED" data-index="' + index + '">Reject</button></td></tr>'
+    ).join('') + '</tbody></table></div>' : '<div class="state state-empty">No escalated decisions are waiting for review.</div>';
+  } catch (error) {
+    target.innerHTML = '<div class="state state-error">' + escapeHtml(error.message || 'Review queue could not be loaded.') + '</div>';
   }
 }
 

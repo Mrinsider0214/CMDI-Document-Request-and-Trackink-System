@@ -28,10 +28,18 @@ router.get('/workspace', asyncRoute(async (req, res) => {
 
   if (SIGNATORIES.includes(role)) {
     const [clearanceQueue] = await db.execute(
-      `SELECT c.id AS clearance_id, c.student_user_id, c.signatory_role, c.status, c.remarks, c.updated_at,
+      `SELECT c.id AS clearance_id, r.id AS request_id, r.tracking_code, c.student_user_id,
+              c.signatory_role, c.status, c.remarks, c.updated_at, r.created_at,
+              d.code AS document_type, d.name AS document_name,
               u.full_name, u.school_or_emp_id, u.program_level
          FROM clearance_records c JOIN users u ON u.id = c.student_user_id
-        WHERE c.signatory_role = ? ORDER BY FIELD(c.status, 'PENDING','HOLD','CLEARED'), c.updated_at ASC`,
+         JOIN document_requests r ON r.student_user_id = c.student_user_id
+         JOIN document_catalog d ON d.id = r.document_id
+        WHERE c.signatory_role = ? AND d.requires_clearance = 1
+          AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
+          AND c.status IN ('PENDING','HOLD')
+          AND UPPER(c.status) NOT IN ('CLEARED','APPROVED')
+        ORDER BY FIELD(c.status, 'PENDING','HOLD','NEEDS_REVIEW','REJECTED','CLEARED'), r.created_at ASC`,
       [role],
     );
     data.queues.clearance = clearanceQueue;
@@ -93,9 +101,17 @@ router.get('/workspace', asyncRoute(async (req, res) => {
          JOIN document_catalog c ON c.id = r.document_id ORDER BY r.created_at ASC`,
     );
     const [finalSignOff] = await db.execute(
-      `SELECT c.id, c.student_user_id, c.status, c.remarks, c.updated_at, u.full_name, u.school_or_emp_id
+      `SELECT c.id AS clearance_id, r.id AS request_id, r.tracking_code, c.student_user_id,
+              c.status, c.remarks, c.updated_at, r.created_at,
+              d.code AS document_type, d.name AS document_name, u.full_name, u.school_or_emp_id,
+              u.program_level, 'Registrar' AS signatory_role
          FROM clearance_records c JOIN users u ON u.id = c.student_user_id
-        WHERE c.signatory_role = 'Registrar' AND c.status <> 'CLEARED' ORDER BY c.updated_at ASC`,
+         JOIN document_requests r ON r.student_user_id = c.student_user_id
+         JOIN document_catalog d ON d.id = r.document_id
+        WHERE c.signatory_role = 'Registrar' AND c.status IN ('PENDING','HOLD')
+          AND UPPER(c.status) NOT IN ('CLEARED','APPROVED')
+          AND d.requires_clearance = 1 AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
+        ORDER BY r.created_at ASC`,
     );
     data.queues.processing = requests;
     data.queues.finalClearanceSignOff = finalSignOff;

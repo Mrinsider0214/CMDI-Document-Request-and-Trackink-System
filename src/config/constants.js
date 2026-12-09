@@ -9,7 +9,10 @@ const STAFF_ROLES = Object.freeze([
   'Program Head',
   'Registrar',
   'I.T.',
+  'SUPER_ADMIN',
+  'IT_ADMIN',
 ]);
+const REGISTRABLE_STAFF_ROLES = Object.freeze(STAFF_ROLES.filter((role) => !['SUPER_ADMIN', 'IT_ADMIN'].includes(role)));
 
 const SIGNATORIES = Object.freeze([
   'Guidance Counselor',
@@ -42,6 +45,7 @@ const NON_WORKING_DAYS = Object.freeze([]);
 
 module.exports = Object.freeze({
   STAFF_ROLES,
+  REGISTRABLE_STAFF_ROLES,
   SIGNATORIES,
   PORTAL_TYPES,
   STUDENT_ROLE,

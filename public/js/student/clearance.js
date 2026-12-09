@@ -30,6 +30,30 @@ export function renderClearance(records = [], request = null) {
   list.innerHTML = tier === 'NONE'
     ? '<li class="state state-empty">' + escapeHtml(request?.document_name || 'This document') + ' does not require clearance.</li>'
     : renderClearanceCards(records.filter((record) => roles.includes(record.signatory_role)), { roles });
+  const guidance = request?.guidance;
+  if (guidance?.routing?.next_step) {
+    const item = document.createElement('li');
+    item.className = 'clearance-item' + (guidance.routing.next_step === 'ADVANCE_TO_NEXT_SIGNATORY' ? ' is-cleared' : '');
+    const title = document.createElement('p');
+    title.className = 'clearance-role';
+    const nextStep = guidance.routing.next_step;
+    title.textContent = nextStep === 'ADVANCE_TO_NEXT_SIGNATORY'
+      ? (guidance.evaluation?.actor_type === 'human' ? 'Cleared (Counselor Verified)' : 'Cleared (AI Verified)')
+      : nextStep === 'GUIDANCE_REVIEW_QUEUE' ? 'Needs Guidance Review' : 'On Hold / Rejected';
+    item.append(title);
+    if (nextStep === 'ADVANCE_TO_NEXT_SIGNATORY') {
+      const advancement = document.createElement('p');
+      advancement.textContent = 'Advanced to the next signatory.';
+      item.append(advancement);
+    }
+    const reasons = guidance.evaluation?.reasons || [];
+    if (reasons.length) {
+      const detail = document.createElement('p');
+      detail.textContent = reasons.join(' · ');
+      item.append(detail);
+    }
+    list.prepend(item);
+  }
   state.classList.add('hidden');
   document.getElementById('download-clearance').disabled = tier === 'NONE' || !allCleared;
   document.getElementById('clearance-download-status').textContent = tier === 'NONE'
@@ -45,12 +69,26 @@ export function renderClearanceCards(records = [], { compact = false, roles = SI
   const byRole = new Map(records.map((record) => [record.signatory_role, record]));
   return roles.map((role) => {
     const record = byRole.get(role);
-    const status = record?.status || 'PENDING';
-    const style = status === 'CLEARED' ? 'status-cleared' : status === 'HOLD' ? 'status-hold' : 'status-pending';
-    return '<li class="clearance-item' + (compact ? ' clearance-item-compact' : '') + (status === 'CLEARED' ? ' is-cleared' : '') + '">' +
-      '<div class="clearance-header"><p class="clearance-role">' + escapeHtml(role) + '</p><span class="status-badge ' + style + '">' + escapeHtml(status) + '</span></div>' +
-      '<p class="clearance-time">Updated ' + escapeHtml(formatDate(record?.updated_at)) + '</p>' +
-      (status === 'HOLD' && record?.remarks ? '<p class="clearance-remarks"><strong>Deficiency:</strong> ' + escapeHtml(record.remarks) + '</p>' : '') +
+    const status = String(record?.status || 'PENDING').toUpperCase();
+    const isCleared = ['CLEARED', 'APPROVED'].includes(status);
+    const displayStatus = status === 'NEEDS_REVIEW' ? 'HOLD' : status;
+    const holdStatus = record?.hold_status;
+    const activeHold = record?.has_active_hold === true || holdStatus === true || holdStatus?.active === true
+      || ['ACTIVE', 'HOLD', 'ON_HOLD'].includes(String(holdStatus || '').toUpperCase());
+    const decisionHold = ['HOLD', 'ON_HOLD', 'REJECTED', 'NEEDS_REVIEW'].includes(status);
+    const isHold = activeHold || decisionHold;
+    const style = isCleared ? 'status-cleared' : isHold ? 'status-hold' : 'status-pending';
+    const reasonClass = isCleared
+      ? ' is-cleared clearance-remarks-cleared'
+      : isHold ? ' is-hold clearance-remarks-hold' : '';
+    const reasonLabel = decisionHold || (activeHold && !isCleared) ? 'Hold Status: ' : 'Reasons: ';
+    const reasonText = record?.reasons?.join(' · ') || record?.remarks || '';
+    return '<li class="clearance-item' + (compact ? ' clearance-item-compact' : '') + (isCleared ? ' is-cleared' : '') + '">' +
+      '<div class="clearance-header"><p class="clearance-role">' + escapeHtml(role) + '</p><span class="status-badge ' + style + '">' + escapeHtml(displayStatus) + '</span></div>' +
+      '<p class="clearance-time">Updated ' + escapeHtml(formatDate(record?.updated_at)) + (record?.actor_type ? ' · ' + escapeHtml(record.actor_type === 'human' ? 'Human' : 'AI Agent') : '') + (record?.reviewed_by ? ' · ' + escapeHtml(record.reviewed_by) : '') + '</p>' +
+      ((record?.reasons?.length || record?.remarks) ? '<p class="clearance-remarks' + reasonClass + '"><strong>' + reasonLabel + '</strong>' + escapeHtml(reasonText) + '</p>' : '') +
+      (activeHold && isCleared ? '<p class="clearance-remarks is-hold clearance-remarks-hold"><strong>Hold Status:</strong> ' + escapeHtml(record.hold_reason || record.hold_status || 'An active hold requires resolution.') + '</p>' : '') +
+      (activeHold && !record?.reasons?.length && !record?.remarks && !isCleared ? '<p class="clearance-remarks is-hold clearance-remarks-hold"><strong>Hold Status:</strong> ' + escapeHtml(record.hold_reason || record.hold_status || 'An active hold requires resolution.') + '</p>' : '') +
       '</li>';
   }).join('');
 }

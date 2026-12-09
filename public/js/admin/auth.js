@@ -1,11 +1,27 @@
 import { apiRequest, getToken, getSessionUser, setSession, logout } from './api.js';
 
+function stripLoginCredentialsFromUrl() {
+  const url = new URL(window.location.href);
+  const credentialParams = ['cmdi_login_email', 'cmdi_login_secret', 'email', 'password', 'login_email', 'login_secret'];
+  let changed = false;
+  for (const param of credentialParams) {
+    if (!url.searchParams.has(param)) continue;
+    url.searchParams.delete(param);
+    changed = true;
+  }
+  if (changed) window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+stripLoginCredentialsFromUrl();
+
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@cmdi\.edu\.ph$/i;
 const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
 const STAFF_ROLES = [
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
   'Cashier / Finance', 'Program Head', 'Registrar', 'I.T.',
+  'SUPER_ADMIN', 'IT_ADMIN',
 ];
+const REGISTRABLE_STAFF_ROLES = STAFF_ROLES.filter((role) => !['SUPER_ADMIN', 'IT_ADMIN'].includes(role));
 
 function message(id, text, kind = 'error') {
   const element = document.getElementById(id);
@@ -16,6 +32,40 @@ function message(id, text, kind = 'error') {
 function setVisible(element, visible) {
   element.hidden = !visible;
   element.classList.toggle('hidden', !visible);
+}
+
+function clearLoginForm() {
+  const form = document.getElementById('login-form');
+  const email = document.getElementById('cmdi-login-email');
+  const password = document.getElementById('cmdi-login-secret');
+  const toggle = document.querySelector('[data-password-toggle="cmdi-login-secret"]');
+  const clear = () => {
+    form?.reset();
+    for (const input of [email, password]) {
+      if (!input) continue;
+      input.value = '';
+      input.defaultValue = '';
+      input.setAttribute('readonly', '');
+    }
+    if (password) password.type = 'password';
+    if (toggle) {
+      toggle.textContent = 'Show';
+      toggle.setAttribute('aria-pressed', 'false');
+    }
+    message('login-email-error', '');
+  };
+  clear();
+  for (const delay of [0, 50, 150, 300]) window.setTimeout(clear, delay);
+}
+
+function bindLoginFieldUnlock(input) {
+  if (!input) return;
+  const unlock = (event) => {
+    if (event.isTrusted) input.removeAttribute('readonly');
+  };
+  input.addEventListener('focus', unlock);
+  input.addEventListener('pointerdown', unlock);
+  input.addEventListener('keydown', unlock);
 }
 
 function bindEmail(inputId, errorId) {
@@ -37,7 +87,7 @@ function switchAuth(view) {
   const registering = view === 'register';
   setVisible(document.getElementById('login-view'), !registering);
   setVisible(document.getElementById('register-view'), registering);
-  document.getElementById(registering ? 'register-name' : 'login-email').focus();
+  if (registering) document.getElementById('register-name').focus();
   message('login-message', '');
   message('register-message', '');
 }
@@ -55,14 +105,16 @@ function formData(form) {
 }
 
 function validRole(role) {
-  return STAFF_ROLES.includes(role);
+  return STAFF_ROLES.includes(role) || role === 'IT_ADMIN';
 }
 
 export function initAuth(onAuthenticated) {
   const authView = document.getElementById('auth-view');
   const appView = document.getElementById('admin-app');
-  const loginEmailValid = bindEmail('login-email', 'login-email-error');
+  const loginEmailValid = bindEmail('cmdi-login-email', 'login-email-error');
   const registerEmailValid = bindEmail('register-email', 'register-email-error');
+  bindLoginFieldUnlock(document.getElementById('cmdi-login-email'));
+  bindLoginFieldUnlock(document.getElementById('cmdi-login-secret'));
 
   document.querySelectorAll('[data-auth-switch]').forEach((button) => button.addEventListener('click', () => switchAuth(button.dataset.authSwitch)));
   document.querySelectorAll('[data-password-toggle]').forEach((button) => {
@@ -78,6 +130,7 @@ export function initAuth(onAuthenticated) {
     setVisible(authView, true);
     switchAuth('login');
     message('login-message', 'Your session ended. Sign in again.', 'info');
+    clearLoginForm();
     document.getElementById('workspace-content').replaceChildren();
   });
 
@@ -89,7 +142,7 @@ export function initAuth(onAuthenticated) {
     button.disabled = true;
     message('login-message', 'Signing in…', 'info');
     try {
-      const data = await apiRequest('/auth/admin/login', { method: 'POST', body: formData(form), authenticated: false });
+      const data = await apiRequest('/auth/admin/login', { method: 'POST', body: { email: form.elements.cmdi_login_email.value, password: form.elements.cmdi_login_secret.value }, authenticated: false });
       if (data.user?.portalType !== 'staff' || !validRole(data.user?.role)) throw new Error('The returned account role is invalid.');
       setSession(data.token, data.user);
       setVisible(authView, false);
@@ -109,8 +162,8 @@ export function initAuth(onAuthenticated) {
     const confirmation = document.getElementById('confirm-password');
     const role = document.getElementById('register-role').value;
     if (!registerEmailValid() || !form.reportValidity()) return;
-    if (!validRole(role)) {
-      message('register-message', 'Choose one of the eight permitted staff roles.');
+    if (!REGISTRABLE_STAFF_ROLES.includes(role)) {
+      message('register-message', 'Choose an available staff role.');
       return;
     }
     if (!PASSWORD_PATTERN.test(password.value)) {
@@ -156,6 +209,7 @@ export function initAuth(onAuthenticated) {
       }
     });
   } else {
+    clearLoginForm();
     setVisible(appView, false);
     setVisible(authView, true);
     switchAuth('login');

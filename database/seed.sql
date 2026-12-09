@@ -10,6 +10,9 @@ INSERT INTO users (id, full_name, school_or_emp_id, email, password_hash, portal
 (6,'Francis Mendoza','EMP-006','programhead@cmdi.edu.ph','$2b$12$CCCCCCCCCCCCCCCCCCCCC.aNFuLnJDpfCit2UcMXRRsawH6O4VbfG','staff','Program Head',NULL,NULL),
 (7,'Gloria Navarro','EMP-007','registrar@cmdi.edu.ph','$2b$12$CCCCCCCCCCCCCCCCCCCCC.aNFuLnJDpfCit2UcMXRRsawH6O4VbfG','staff','Registrar',NULL,NULL);
 
+INSERT INTO users (id, full_name, school_or_emp_id, email, password_hash, portal_type, role, program_level, strand_or_course) VALUES
+(8,'CMDI Super Admin','ADMIN-001','superadmin@cmdi.edu.ph','$2a$12$jIlZbv3BSY3n58rU.XwCfe1RnPsP8XkSm0n3BTkSFbnEmnPSKYRqi','staff','SUPER_ADMIN',NULL,NULL);
+
 INSERT INTO document_catalog (id, code, name, processing_days_label, fee_amount, fee_unit, doc_stamp_fee, eligible_program, processor_role, requires_clearance) VALUES
 (1,'CERT-COMPLETION','Certification (Completion / Enrollment)','7 working days',100.00,'PER_PAGE',0.00,'BOTH','REGISTRAR',FALSE),
 (2,'REQUEST-LETTER','Request Letter (Form 137 / TOR from previous school)','1 working day',0.00,'NONE',0.00,'BOTH','REGISTRAR',FALSE),

@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, formatDate, money, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, formatDate, money, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Cashier / Finance';
 export const subtitle = 'Tuition and clearance work alongside payment-slip verification.';
@@ -12,14 +12,14 @@ function cents(value) {
 }
 
 function render(container, data) {
-  const clearances = sortRequestsFifo(data.queues?.clearance || []);
+  const clearances = sortRequestsFifo(filterUnresolvedClearances(data.queues?.clearance || []));
   const payments = sortRequestsFifo((data.queues?.paymentVerification || []).filter((request) => !request.payment_verified && request.payment_status !== 'VERIFIED'));
   const verifiedPayments = data.queues?.verifiedPayments || [];
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Finance clearance queue</h2><p class="panel-description">Approve or hold the Cashier / Finance signatory record.</p></div><span class="role-pill">' + clearances.length + ' records</span></header>' +
     '<div class="table-toolbar"><label class="checkbox-field"><input type="checkbox" data-clearance-select-all> Select all eligible</label><button class="button button-primary button-small" type="button" data-clearance-bulk>Bulk Approve / Clear</button></div>' +
-    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Deficiency remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(clearances) + '</tbody></table></div></section>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Student</th><th scope="col">ID</th><th scope="col">Level</th><th scope="col">Document Type</th><th scope="col">Status</th><th scope="col">Deficiency remarks</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead><tbody>' + clearanceTable(clearances) + '</tbody></table></div></section>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Payment Slip &amp; Receipt verification</h2><p class="panel-description">Review the proof and match the received amount to the server-calculated total.</p></div><span class="role-pill">' + payments.length + ' waiting</span></header>' +
     (payments.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Tracking code</th><th scope="col">Student</th><th scope="col">Document / quantity</th><th scope="col">Server total</th><th scope="col">Submitted payment</th><th scope="col">Proof</th><th scope="col">Verify amount</th><th scope="col">Actions</th></tr></thead><tbody>' +
       payments.map((request) => '<tr data-payment-row="' + escapeHtml(request.id) + '" data-expected-cents="' + cents(request.computed_total_fee) + '">' +

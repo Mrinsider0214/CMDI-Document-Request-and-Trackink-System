@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   email VARCHAR(254) NOT NULL,
   password_hash VARCHAR(60) NOT NULL,
   portal_type ENUM('student','staff') NOT NULL,
-  role ENUM('STUDENT_ALUMNI','Guidance Counselor','Librarian','OSAS','Research','Cashier / Finance','Program Head','Registrar','I.T.') NOT NULL,
+  role ENUM('STUDENT_ALUMNI','Guidance Counselor','Librarian','OSAS','Research','Cashier / Finance','Program Head','Registrar','I.T.','SUPER_ADMIN','IT_ADMIN') NOT NULL,
   program_level ENUM('SHS','COLLEGE') NULL,
   strand_or_course VARCHAR(120) NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -26,6 +26,28 @@ CREATE TABLE IF NOT EXISTS users (
     (portal_type = 'student' AND role = 'STUDENT_ALUMNI' AND program_level IS NOT NULL)
     OR (portal_type = 'staff' AND role <> 'STUDENT_ALUMNI' AND program_level IS NULL)
   )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS student_master_records (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NULL,
+  full_name VARCHAR(160) NOT NULL,
+  student_id VARCHAR(64) NOT NULL,
+  institutional_email VARCHAR(254) NOT NULL,
+  program_level ENUM('SHS','COLLEGE') NOT NULL,
+  program VARCHAR(120) NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by_user_id BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_student_master_student_id (student_id),
+  UNIQUE KEY uq_student_master_email (institutional_email),
+  UNIQUE KEY uq_student_master_user (user_id),
+  KEY idx_student_master_active (is_active),
+  CONSTRAINT fk_student_master_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_student_master_creator FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT chk_student_master_email CHECK (institutional_email LIKE '%@cmdi.edu.ph')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS document_catalog (
@@ -94,6 +116,28 @@ CREATE TABLE IF NOT EXISTS document_requests (
     claiming_mode <> 'REPRESENTATIVE' OR
     (auth_letter_ref IS NOT NULL AND rep_id_ref IS NOT NULL AND student_id_ref IS NOT NULL)
   )
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS registrar_analytics_transactions (
+  transaction_id VARCHAR(80) NOT NULL,
+  request_date DATE NOT NULL,
+  primary_document VARCHAR(255) NOT NULL,
+  document_count_in_bundle DECIMAL(10,2) NOT NULL DEFAULT 1,
+  doc_flags JSON NOT NULL,
+  student_level VARCHAR(80) NULL,
+  program_or_strand VARCHAR(160) NULL,
+  total_fee_php DECIMAL(12,2) NOT NULL DEFAULT 0,
+  actual_turnaround_days DECIMAL(10,2) NOT NULL DEFAULT 0,
+  is_delayed_binary BOOLEAN NOT NULL DEFAULT FALSE,
+  requires_9_office_clearance BOOLEAN NOT NULL DEFAULT FALSE,
+  is_migrated BOOLEAN NOT NULL DEFAULT TRUE,
+  source_batch VARCHAR(255) NOT NULL,
+  source_payload JSON NULL,
+  imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (transaction_id),
+  KEY idx_registrar_analytics_date (request_date),
+  KEY idx_registrar_analytics_document (primary_document),
+  KEY idx_registrar_analytics_source (is_migrated)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS system_settings (

@@ -7,14 +7,6 @@
   <meta name="description" content="CMDI student and alumni document request and tracking portal.">
   <title>Student &amp; Alumni Portal | CMDI</title>
   <link rel="stylesheet" href="./css/student.css">
-  <script>
-    const studentUrl = new URL(window.location.href);
-    if (studentUrl.searchParams.has('email') || studentUrl.searchParams.has('password')) {
-      studentUrl.searchParams.delete('email');
-      studentUrl.searchParams.delete('password');
-      window.history.replaceState(window.history.state, '', `${studentUrl.pathname}${studentUrl.search}${studentUrl.hash}`);
-    }
-  </script>
   <script src="./js/supabaseConfig.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script type="module" src="./js/student/main.js"></script>
@@ -32,15 +24,15 @@
       <section id="login-view" aria-labelledby="auth-title">
         <h1 id="auth-title" class="auth-heading">Welcome back</h1>
         <p class="auth-intro">Sign in to follow your requests and academic clearances.</p>
-        <form id="login-form" method="post" novalidate>
+        <form id="login-form" method="post" autocomplete="off" novalidate>
           <div class="field">
-            <label for="login-email">Institutional email</label>
-            <input id="login-email" name="email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="username" required aria-describedby="login-email-error">
+            <label for="cmdi-login-email">Institutional email</label>
+            <input id="cmdi-login-email" name="cmdi_login_email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="off" readonly required aria-describedby="login-email-error">
             <p id="login-email-error" class="field-error" aria-live="polite"></p>
           </div>
           <div class="field">
-            <label for="login-password">Password</label>
-            <div class="password-wrap"><input id="login-password" name="password" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" data-password-toggle="login-password" aria-pressed="false">Show</button></div>
+            <label for="cmdi-login-secret">Password</label>
+            <div class="password-wrap"><input id="cmdi-login-secret" name="cmdi_login_secret" type="password" autocomplete="new-password" readonly required><button class="password-toggle" type="button" data-password-toggle="cmdi-login-secret" aria-pressed="false">Show</button></div>
           </div>
           <p id="login-message" class="form-notice" aria-live="polite"></p>
           <div class="auth-actions"><button class="button button-primary" type="submit">Sign In</button><button class="button button-secondary" type="button" data-auth-switch="register">Register</button></div>

@@ -1,5 +1,19 @@
 import { apiRequest, getToken, getSessionUser, setSession, logout } from './api.js';
 
+function stripLoginCredentialsFromUrl() {
+  const url = new URL(window.location.href);
+  const credentialParams = ['cmdi_login_email', 'cmdi_login_secret', 'email', 'password', 'login_email', 'login_secret'];
+  let changed = false;
+  for (const param of credentialParams) {
+    if (!url.searchParams.has(param)) continue;
+    url.searchParams.delete(param);
+    changed = true;
+  }
+  if (changed) window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+stripLoginCredentialsFromUrl();
+
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@cmdi\.edu\.ph$/i;
 const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
 
@@ -34,6 +48,40 @@ function setVisible(element, visible) {
   element.classList.toggle('hidden', !visible);
 }
 
+function clearLoginForm() {
+  const form = document.getElementById('login-form');
+  const email = document.getElementById('cmdi-login-email');
+  const password = document.getElementById('cmdi-login-secret');
+  const toggle = document.querySelector('[data-password-toggle="cmdi-login-secret"]');
+  const clear = () => {
+    form?.reset();
+    for (const input of [email, password]) {
+      if (!input) continue;
+      input.value = '';
+      input.defaultValue = '';
+      input.setAttribute('readonly', '');
+    }
+    if (password) password.type = 'password';
+    if (toggle) {
+      toggle.textContent = 'Show';
+      toggle.setAttribute('aria-pressed', 'false');
+    }
+    setMessage('login-email-error', '');
+  };
+  clear();
+  for (const delay of [0, 50, 150, 300]) window.setTimeout(clear, delay);
+}
+
+function bindLoginFieldUnlock(input) {
+  if (!input) return;
+  const unlock = (event) => {
+    if (event.isTrusted) input.removeAttribute('readonly');
+  };
+  input.addEventListener('focus', unlock);
+  input.addEventListener('pointerdown', unlock);
+  input.addEventListener('keydown', unlock);
+}
+
 function validateEmail(input, errorNode) {
   const value = input.value.trim();
   const valid = EMAIL_PATTERN.test(value);
@@ -57,7 +105,7 @@ function switchView(view) {
   const isRegister = view === 'register';
   setVisible(login, !isRegister);
   setVisible(registration, isRegister);
-  (isRegister ? document.getElementById('register-name') : document.getElementById('login-email')).focus();
+  if (isRegister) document.getElementById('register-name').focus();
   setMessage('login-message', '');
   setMessage('register-message', '');
 }
@@ -100,9 +148,11 @@ export function initAuth(onAuthenticated) {
   const authView = document.getElementById('auth-view');
   const appView = document.getElementById('app-view');
   const emailValidators = {
-    login: configureEmailValidation('login-email', 'login-email-error'),
+    login: configureEmailValidation('cmdi-login-email', 'login-email-error'),
     register: configureEmailValidation('register-email', 'register-email-error'),
   };
+  bindLoginFieldUnlock(document.getElementById('cmdi-login-email'));
+  bindLoginFieldUnlock(document.getElementById('cmdi-login-secret'));
 
   // Delegate auth controls so replacing or re-rendering form markup does not
   // leave newly created buttons and forms without handlers.
@@ -130,8 +180,8 @@ export function initAuth(onAuthenticated) {
     const isLogin = event.target.id === 'login-form';
     if (!isLogin) return handleRegistrationSubmit(event.target);
     const loginForm = event.target;
-    const email = loginForm.querySelector('#login-email');
-    const password = loginForm.querySelector('#login-password');
+    const email = loginForm.querySelector('#cmdi-login-email');
+    const password = loginForm.querySelector('#cmdi-login-secret');
     if (!email || !password) {
       setMessage('login-message', 'The sign-in form could not be loaded. Please refresh and try again.');
       return;
@@ -192,6 +242,7 @@ export function initAuth(onAuthenticated) {
     setVisible(authView, true);
     switchView('login');
     setMessage('login-message', 'Your session ended. Sign in again.', 'info');
+    clearLoginForm();
   });
 
   if (getToken()) {
@@ -207,6 +258,7 @@ export function initAuth(onAuthenticated) {
       }
     });
   } else {
+    clearLoginForm();
     setVisible(appView, false);
     setVisible(authView, true);
     switchView('login');

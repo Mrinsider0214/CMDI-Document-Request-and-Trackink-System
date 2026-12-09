@@ -5,7 +5,18 @@ const mysql = require('mysql2/promise');
 const required = ['DB_HOST', 'DB_USER', 'DB_NAME'];
 const missing = required.filter((key) => !process.env[key]);
 if (missing.length) {
-  throw new Error(`Missing required database configuration: ${missing.join(', ')}. Copy .env.example to .env and configure it.`);
+  const message = `MySQL is not configured (missing ${missing.join(', ')}). MySQL-backed routes are unavailable; configure these values in .env to enable them.`;
+  process.stderr.write(`Warning: ${message}\n`);
+  const unavailable = new Error(message);
+  const rejectUnavailable = async () => { throw unavailable; };
+  module.exports = {
+    isConfigured: false,
+    query: rejectUnavailable,
+    execute: rejectUnavailable,
+    getConnection: rejectUnavailable,
+    async end() {},
+  };
+  return;
 }
 
 const port = Number(process.env.DB_PORT || 3306);
@@ -33,4 +44,5 @@ const pool = mysql.createPool({
   dateStrings: false,
 });
 
+pool.isConfigured = true;
 module.exports = pool;
