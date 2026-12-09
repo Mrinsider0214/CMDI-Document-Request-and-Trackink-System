@@ -1,4 +1,6 @@
 // guidanceClearanceClient.js
+import { localRequest } from './local-demo-store.js';
+
 const API_BASE = "/api/clearance/guidance";
 const CLEARANCE_API_BASE = "/api/clearance";
 const CACHE_KEY = "cmdi_guidance_clearance_cache";
@@ -72,11 +74,11 @@ export async function getSignatoryChecklist({ signatory_role, request_id, studen
     .replace(/^GUIDANCE_COUNSELOR$/, "GUIDANCE")
     .replace(/^CASHIER_FINANCE$/, "CASHIER");
   const query = new URLSearchParams({ request_id, student_id, document_type });
-  const response = await fetch(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/checklist?${query}`);
-  let result;
-  try { result = await response.json(); } catch { result = null; }
-  if (!response.ok) throw new Error(responseMessage(result, `Checklist could not be loaded (HTTP ${response.status})`));
-  return result;
+  try {
+    return await localRequest('admin', `/clearance/${encodeURIComponent(role)}/checklist?${query}`, { method: 'GET' });
+  } catch (error) {
+    throw new Error(error?.message || 'Checklist could not be loaded.');
+  }
 }
 
 export async function getSignatoryStudentRecords(signatory_role) {
@@ -116,6 +118,8 @@ export async function saveSignatoryChecklist({
   signatory_role,
   request_id,
   student_id,
+  student_name,
+  institutional_email,
   document_type,
   checked_keys,
   checklist_json,
@@ -126,16 +130,23 @@ export async function saveSignatoryChecklist({
   const role = String(signatory_role || "").trim().toUpperCase().replace(/[\s/-]+/g, "_")
     .replace(/^GUIDANCE_COUNSELOR$/, "GUIDANCE")
     .replace(/^CASHIER_FINANCE$/, "CASHIER");
-  return postJson(`${CLEARANCE_API_BASE}/${encodeURIComponent(role)}/checklist`, {
+  const payload = {
     request_id,
     student_id,
+    student_name,
+    institutional_email,
     document_type,
     checked_keys,
     checklist_json,
     checked_by,
     evaluate_ai,
     agent_context,
-  }, "Saving checklist");
+  };
+  try {
+    return await localRequest('admin', `/clearance/${encodeURIComponent(role)}/checklist`, { method: 'POST', body: payload });
+  } catch (error) {
+    throw new Error(error?.message || 'Saving checklist failed.');
+  }
 }
 
 export async function evaluateGuidanceStep(requestRecord) {

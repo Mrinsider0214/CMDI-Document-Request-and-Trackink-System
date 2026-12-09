@@ -309,7 +309,7 @@ export function bindSignatoryChecklist(container, records = null) {
     container.append(panel);
   }
   const select = panel.querySelector('[data-checklist-request]');
-  const selectedValue = select.value;
+  const selectedValue = select.value || container.signatoryChecklistSelectedRequest || '';
   select.replaceChildren(new Option('Select a student request', ''));
   for (const item of container.signatoryChecklistRecords) {
     const option = new Option(`${item.full_name || 'Student'} · ${item.school_or_emp_id || item.student_user_id} · ${item.tracking_code || item.request_id}`, String(item.request_id));
@@ -319,9 +319,11 @@ export function bindSignatoryChecklist(container, records = null) {
     select.add(option);
   }
   if ([...select.options].some((option) => option.value === selectedValue)) select.value = selectedValue;
+  if (select.value) container.signatoryChecklistSelectedRequest = select.value;
 
   if (!container.dataset.signatoryChecklistBound) {
     container.dataset.signatoryChecklistBound = 'true';
+    let checklistLoadRevision = 0;
     const loadChecklist = async (requestId) => {
       const currentPanel = container.querySelector('[data-signatory-checklist-panel]');
       const currentSelect = currentPanel?.querySelector('[data-checklist-request]');
@@ -331,6 +333,7 @@ export function bindSignatoryChecklist(container, records = null) {
       const itemsNode = currentPanel.querySelector('[data-checklist-items]');
       const message = currentPanel.querySelector('[data-checklist-message]');
       const resultNode = currentPanel.querySelector('[data-checklist-result]');
+      const loadRevision = ++checklistLoadRevision;
       message.textContent = 'Loading checklist…';
       resultNode.replaceChildren();
       try {
@@ -340,6 +343,7 @@ export function bindSignatoryChecklist(container, records = null) {
           student_id: option.dataset.studentId,
           document_type: option.dataset.documentType,
         });
+        if (loadRevision !== checklistLoadRevision || currentSelect.value !== String(requestId)) return;
         itemsNode.replaceChildren();
         for (const item of result.checklist?.items || []) {
           const label = document.createElement('label');
@@ -350,18 +354,40 @@ export function bindSignatoryChecklist(container, records = null) {
           checkbox.checked = Boolean(item.checked);
           checkbox.required = Boolean(item.is_required);
           const text = document.createElement('span');
-          text.textContent = item.label;
+          text.className = 'checklist-item-content';
+          const itemLabel = document.createElement('span');
+          itemLabel.textContent = item.label;
+          const itemStatus = document.createElement('small');
+          itemStatus.className = 'account-label checklist-item-status';
+          itemStatus.dataset.checklistStatus = '';
+          itemStatus.textContent = item.checked ? 'Verified' : item.is_required === false ? 'Optional' : 'Pending';
+          text.append(itemLabel, itemStatus);
+          if (item.notes) {
+            const notes = document.createElement('small');
+            notes.className = 'account-label';
+            notes.textContent = item.notes;
+            text.append(notes);
+          }
           label.append(checkbox, text);
           itemsNode.append(label);
         }
         message.textContent = 'Checklist loaded. Select confirmed requirements, then save.';
       } catch (error) {
+        if (loadRevision !== checklistLoadRevision || currentSelect.value !== String(requestId)) return;
         itemsNode.replaceChildren();
         message.textContent = error.message || 'Checklist could not be loaded.';
       }
     };
     container.addEventListener('change', (event) => {
-      if (event.target.matches('[data-checklist-request]')) void loadChecklist(event.target.value);
+      if (event.target.matches('[data-checklist-request]')) {
+        container.signatoryChecklistSelectedRequest = event.target.value;
+        void loadChecklist(event.target.value);
+        return;
+      }
+      if (event.target.matches('[data-requirement-key]')) {
+        const status = event.target.closest('.signatory-checklist-item')?.querySelector('[data-checklist-status]');
+        if (status) status.textContent = event.target.checked ? 'Verified' : event.target.required ? 'Pending' : 'Optional';
+      }
     });
     container.addEventListener('click', async (event) => {
       const openButton = event.target.closest('[data-open-signatory-checklist]');
@@ -370,6 +396,7 @@ export function bindSignatoryChecklist(container, records = null) {
         const currentSelect = currentPanel.querySelector('[data-checklist-request]');
         currentPanel.classList.remove('hidden');
         currentSelect.value = openButton.dataset.requestId;
+        container.signatoryChecklistSelectedRequest = currentSelect.value;
         await loadChecklist(currentSelect.value);
         currentPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         return;
@@ -442,4 +469,5 @@ export function bindSignatoryChecklist(container, records = null) {
       }
     });
   }
+  if (selectedValue && select.value === selectedValue) select.dispatchEvent(new Event('change', { bubbles: true }));
 }

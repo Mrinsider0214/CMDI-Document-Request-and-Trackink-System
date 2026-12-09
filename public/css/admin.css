@@ -118,6 +118,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .signatory-checklist-items { display: grid; gap: .45rem; margin: .8rem 0 1rem; }
 .signatory-checklist-item { display: flex; align-items: flex-start; gap: .65rem; padding: .7rem .8rem; border: 1px solid #d6dee7; border-radius: .4rem; background: #fff; color: var(--color-slate-800); font-size: .84rem; }
 .signatory-checklist-item input { width: 1.05rem; height: 1.05rem; flex: 0 0 auto; margin-top: .08rem; accent-color: #238044; }
+.checklist-item-content { display: grid; gap: .15rem; }
 .modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgb(11 32 56 / 54%); }
 .modal-card { width: min(100%, 34rem); max-height: min(90vh, 50rem); overflow: auto; padding: 1rem; border: 1px solid #d8e0e8; border-radius: .65rem; background: white; box-shadow: 0 22px 60px rgb(11 32 56 / 25%); }
 .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .8rem; margin-bottom: .7rem; }

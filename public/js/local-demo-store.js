@@ -624,10 +624,10 @@ export async function saveLocalSignatoryStudentRecord({
   if (record) Object.assign(record, next);
   else state.signatory_student_records.push(next);
   const unchecked = next.checklist_json.filter((item) => item.is_required !== false && item.checked !== true);
-  const student = (state.users || []).find((item) => String(item.school_or_emp_id).toUpperCase() === String(student_id).toUpperCase());
+  const student = (state.users || []).find((item) => String(item.school_or_emp_id || item.student_id || '').trim().toUpperCase() === String(student_id).trim().toUpperCase());
   const clearanceRole = AGENT_CLEARANCE_ROLES[role] || role;
   for (const clearance of state.clearances || []) {
-    if (clearance.signatory_role !== clearanceRole || (student && clearance.student_user_id !== student.id)
+    if (!student || clearance.signatory_role !== clearanceRole || clearance.student_user_id !== student.id
       || !clearanceQueueIsActive(state, clearance.student_user_id, clearance.request_id, clearanceRole)) continue;
     if (!['HOLD', 'PENDING', 'NEEDS_REVIEW', 'REJECTED'].includes(String(clearance.status || clearance.decision || '').toUpperCase())) continue;
     const reasons = unchecked.length
@@ -652,15 +652,32 @@ export async function getLocalSignatoryChecklist({ signatory_role, request_id, s
   await initializeSharedStore();
   const role = normalizeChecklistRole(signatory_role);
   const state = readStore();
+  const studentKey = String(student_id || '').trim().toUpperCase();
+  const studentRecord = (state.signatory_student_records || []).find((item) =>
+    normalizeChecklistRole(item.role) === role && String(item.student_id || '').trim().toUpperCase() === studentKey);
   const checks = (state.student_requirement_checks || []).filter((item) =>
     String(item.request_id) === String(request_id)
-    && String(item.student_id) === String(student_id)
-    && item.role === role);
-  return { items: checks, has_saved_checks: checks.length > 0 };
+    && String(item.student_id || '').trim().toUpperCase() === studentKey
+    && normalizeChecklistRole(item.role) === role);
+  const source = studentRecord?.checklist_json?.length ? studentRecord.checklist_json : checks;
+  const sourceByKey = new Map(source.map((item) => [String(item.requirement_key), item]));
+  const items = (LOCAL_SIGNATORY_RECORD_REQUIREMENTS[role] || []).map(([requirement_key, label]) => {
+    const saved = sourceByKey.get(requirement_key);
+    return {
+      requirement_key,
+      label: saved?.label || label,
+      is_required: saved?.is_required !== false,
+      checked: saved?.checked === true,
+      checked_by: saved?.checked_by || studentRecord?.updated_by || null,
+      updated_at: saved?.updated_at || studentRecord?.updated_at || null,
+      notes: saved?.notes || saved?.note || '',
+    };
+  });
+  return { items, has_saved_checks: Boolean(studentRecord) || checks.length > 0, student_record: studentRecord || null };
 }
 
 export async function saveLocalSignatoryChecklist({
-  signatory_role, request_id, student_id, checked_keys, requirement_items, checked_by,
+  signatory_role, request_id, student_id, student_name, institutional_email, checked_keys, requirement_items, checked_by, evaluate_ai = true,
 }) {
   await initializeSharedStore();
   const role = normalizeChecklistRole(signatory_role);
@@ -685,28 +702,49 @@ export async function saveLocalSignatoryChecklist({
     if (existing) Object.assign(existing, row);
     else state.student_requirement_checks.push(row);
   }
-  seedLocalSignatoryStudentRecords(state);
-  state.signatory_student_records ||= [];
-  const studentRecord = state.signatory_student_records.find((item) => String(item.student_id) === String(student_id) && normalizeChecklistRole(item.role) === role);
   const recordItems = requirements.map((item) => ({
     requirement_key: String(item.requirement_key),
     label: String(item.label || item.requirement_key),
     is_required: item.is_required !== false,
     checked: checked.has(String(item.requirement_key)),
+    notes: String(item.notes || item.note || ''),
   }));
-  if (studentRecord) {
-    studentRecord.checklist_json = recordItems;
-    studentRecord.updated_by = checked_by || null;
-    studentRecord.updated_at = now;
-  } else {
-    state.signatory_student_records.push({
-      student_id: String(student_id), student_name: '', institutional_email: '', role,
-      checklist_json: recordItems, updated_by: checked_by || null, updated_at: now,
-    });
-  }
   writeStore(state);
   await writeQueue.catch(() => {});
-  return getLocalSignatoryChecklist({ signatory_role, request_id, student_id });
+  const profile = (state.users || []).find((item) => String(item.school_or_emp_id || item.student_id || '').trim().toUpperCase() === String(student_id).trim().toUpperCase());
+  let studentRecord;
+  if (evaluate_ai) {
+    studentRecord = await saveLocalSignatoryStudentRecord({
+      signatory_role: role,
+      student_id,
+      student_name: student_name || profile?.full_name,
+      institutional_email: institutional_email || profile?.email,
+      checklist_json: recordItems,
+      checked_keys: [...checked],
+      updated_by: checked_by,
+    });
+  } else {
+    const latestState = readStore();
+    latestState.signatory_student_records ||= [];
+    studentRecord = latestState.signatory_student_records.find((item) => String(item.student_id).trim().toUpperCase() === String(student_id).trim().toUpperCase()
+      && normalizeChecklistRole(item.role) === role);
+    const nextRecord = {
+      student_id: String(student_id), student_name: student_name || profile?.full_name || studentRecord?.student_name || '',
+      institutional_email: institutional_email || profile?.email || studentRecord?.institutional_email || '', role,
+      checklist_json: recordItems, updated_by: checked_by || null, updated_at: now,
+    };
+    if (studentRecord) Object.assign(studentRecord, nextRecord);
+    else { studentRecord = nextRecord; latestState.signatory_student_records.push(studentRecord); }
+    writeStore(latestState);
+    await writeQueue.catch(() => {});
+  }
+  const checklist = await getLocalSignatoryChecklist({ signatory_role: role, request_id, student_id });
+  const unchecked = checklist.items.filter((item) => item.is_required && !item.checked);
+  const clearance = evaluate_ai ? { evaluation: {
+    decision: unchecked.length ? 'NEEDS_REVIEW' : 'APPROVED',
+    reasons: unchecked.length ? unchecked.map((item) => `Missing requirement: ${item.label}`) : ['All required signatory requirements are met.'],
+  } } : null;
+  return { ...checklist, student_record: studentRecord, clearance, reevaluations: [] };
 }
 
 export async function syncClearanceAgentResults(requestId, pipeline) {
@@ -1797,6 +1835,30 @@ async function dispatch(portal, path, method, body, token) {
 
   if (portal === 'admin') {
     const { state, user } = currentUser('staff', token);
+    const checklistRoute = /^\/clearance\/([^/]+)\/checklist$/.exec(normalizedPath);
+    if (checklistRoute && ['GET', 'POST'].includes(method)) {
+      const role = normalizeChecklistRole(decodeURIComponent(checklistRoute[1]));
+      if (!Object.hasOwn(LOCAL_SIGNATORY_RECORD_REQUIREMENTS, role)) throw new LocalRuleError('Unsupported signatory role.', 400, 'UNSUPPORTED_SIGNATORY_ROLE');
+      if (normalizeChecklistRole(user.role) !== role) throw new LocalRuleError('Only the assigned signatory can manage this checklist.', 403, 'ROLE_FORBIDDEN');
+      if (method === 'GET') {
+        const requestId = query.get('request_id') || `student:${query.get('student_id') || ''}`;
+        const studentId = query.get('student_id');
+        if (!studentId) throw new LocalRuleError('student_id is required.', 400, 'STUDENT_ID_REQUIRED');
+        const checklist = await getLocalSignatoryChecklist({ signatory_role: role, request_id: requestId, student_id: studentId });
+        return { ok: true, role, request_id: query.get('request_id'), student_id: studentId, document_type: query.get('document_type') || 'DIPLOMA', student_record: checklist.student_record, checklist };
+      }
+      if (!body?.student_id || !Array.isArray(body.checked_keys)) throw new LocalRuleError('student_id and checked_keys are required.', 400, 'CHECKLIST_INPUT_REQUIRED');
+      const result = await saveLocalSignatoryChecklist({
+        ...body,
+        signatory_role: role,
+        requirement_items: body.checklist_json,
+        evaluate_ai: body.evaluate_ai !== false,
+      });
+      return {
+        ok: true, role, student_id: String(body.student_id), checked_keys: result.items.filter((item) => item.checked).map((item) => item.requirement_key),
+        student_record: result.student_record, checklist: result, clearance: result.clearance, reevaluations: result.reevaluations,
+      };
+    }
     if (normalizedPath === '/registrar/analytics' && method === 'GET') {
       if (user.role !== 'Registrar') throw new LocalRuleError('Only the Registrar can view Registrar analytics.', 403, 'ROLE_FORBIDDEN');
       return await registrarAnalyticsLocal(state, query);
