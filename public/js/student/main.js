@@ -22,6 +22,7 @@ let snapshot = null;
 let wizardPromise = null;
 let activeTab = 'overview';
 let refreshTimer = null;
+let pendingCancelRequestId = null;
 const clearanceEvaluationsInFlight = new Map();
 
 const clearanceStudentFlags = {
@@ -153,6 +154,49 @@ async function proceedToWizardPayment() {
   wizard?.goToPayment();
 }
 
+function closeCancelRequestModal() {
+  const modal = document.getElementById('request-cancel-modal');
+  modal?.classList.add('hidden');
+  pendingCancelRequestId = null;
+}
+
+async function cancelStudentRequest(requestId, cancelButton) {
+  const confirmButton = document.getElementById('confirm-request-cancel');
+  if (cancelButton) {
+    cancelButton.disabled = true;
+    cancelButton.textContent = 'Cancelling…';
+  }
+  if (confirmButton) {
+    confirmButton.disabled = true;
+    confirmButton.textContent = 'Cancelling…';
+  }
+  try {
+    const result = await apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' });
+    const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId));
+    if (request) Object.assign(request, result.request || result.data?.request || {}, { status: 'Cancelled', workflow_stage: 'CANCELLED' });
+    if (snapshot) {
+      snapshot.kpis.activeRequests = Math.max(0, Number(snapshot.kpis?.activeRequests || 0) - 1);
+      applySnapshot(snapshot);
+    }
+    closeCancelRequestModal();
+    const wizard = await wizardPromise;
+    wizard?.resetDraft();
+    await refreshDashboard().catch(() => {});
+  } catch (error) {
+    closeCancelRequestModal();
+    if (cancelButton?.isConnected) {
+      cancelButton.disabled = false;
+      cancelButton.textContent = 'Cancel';
+    }
+    window.alert(error.message || 'The request could not be cancelled.');
+  } finally {
+    if (confirmButton) {
+      confirmButton.disabled = false;
+      confirmButton.textContent = 'Confirm cancellation';
+    }
+  }
+}
+
 function wireTabs() {
   document.querySelectorAll('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => switchTab(button.dataset.tab, false, button.dataset.tab === 'request'));
@@ -179,26 +223,33 @@ function wireTabs() {
     const cancelButton = event.target.closest('[data-cancel-request]');
     if (!cancelButton || cancelButton.disabled) return;
     const requestId = cancelButton.dataset.cancelRequest;
-    if (!window.confirm('Cancel this document request? Staff will no longer process it, and you can submit a new request afterward.')) return;
-    cancelButton.disabled = true;
-    cancelButton.textContent = 'Cancelling…';
-    apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' })
-      .then(async (result) => {
-        const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId));
-        if (request) Object.assign(request, result.request || result.data?.request || {}, { status: 'Cancelled', workflow_stage: 'CANCELLED' });
-        if (snapshot) {
-          snapshot.kpis.activeRequests = Math.max(0, Number(snapshot.kpis?.activeRequests || 0) - 1);
-          applySnapshot(snapshot);
-        }
-        const wizard = await wizardPromise;
-        wizard?.resetDraft();
-        await refreshDashboard().catch(() => {});
-      })
-      .catch((error) => {
-        cancelButton.disabled = false;
-        cancelButton.textContent = 'Cancel';
-        window.alert(error.message || 'The request could not be cancelled.');
-      });
+    if (!requestId) {
+      window.alert('This request is missing its request ID. Refresh the dashboard and try again.');
+      return;
+    }
+    const modal = document.getElementById('request-cancel-modal');
+    if (!modal) {
+      if (typeof window.confirm === 'function' && window.confirm('Cancel this document request?')) {
+        void cancelStudentRequest(requestId, cancelButton);
+      }
+      return;
+    }
+    pendingCancelRequestId = requestId;
+    const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId));
+    const detail = document.getElementById('request-cancel-message');
+    if (detail && request?.tracking_code) detail.textContent = `Cancel request ${request.tracking_code}? It will be removed from active processing.`;
+    modal.classList.remove('hidden');
+    document.getElementById('confirm-request-cancel')?.focus();
+  });
+  const cancelModal = document.getElementById('request-cancel-modal');
+  cancelModal?.addEventListener('click', (event) => {
+    if (event.target.closest('[data-dismiss-request-cancel]')) closeCancelRequestModal();
+  });
+  cancelModal?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeCancelRequestModal();
+  });
+  document.getElementById('confirm-request-cancel')?.addEventListener('click', () => {
+    if (pendingCancelRequestId) void cancelStudentRequest(pendingCancelRequestId);
   });
 }
 
