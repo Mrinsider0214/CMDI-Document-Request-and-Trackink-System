@@ -21,6 +21,17 @@ function httpError(status, code, message) {
 }
 router.use(authenticateJWT, requirePortal('staff'));
 
+router.get('/student-directory', asyncRoute(async (_req, res) => {
+  const [students] = await db.execute(
+    `SELECT sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email, sm.program_level, sm.program
+       FROM student_master_records sm
+       LEFT JOIN users u ON u.id = sm.user_id
+      WHERE sm.is_active = 1 AND (sm.user_id IS NULL OR u.is_active = 1)
+      ORDER BY sm.full_name ASC`,
+  );
+  return res.json({ students });
+}));
+
 router.get('/workspace', asyncRoute(async (req, res) => {
   const role = req.user.role;
   if (!STAFF_ROLES.includes(role)) return res.status(403).json({ success: false, error: { code: 'ROLE_FORBIDDEN', message: 'Staff role is not recognized.' } });
@@ -36,7 +47,8 @@ router.get('/workspace', asyncRoute(async (req, res) => {
          JOIN document_requests r ON r.student_user_id = c.student_user_id
          JOIN document_catalog d ON d.id = r.document_id
         WHERE c.signatory_role = ? AND d.requires_clearance = 1
-          AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
+          AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED') AND u.is_active = 1
+          AND EXISTS (SELECT 1 FROM student_master_records sm WHERE sm.user_id = u.id AND sm.is_active = 1)
           AND c.status IN ('PENDING','HOLD')
           AND UPPER(c.status) NOT IN ('CLEARED','APPROVED')
         ORDER BY FIELD(c.status, 'PENDING','HOLD','NEEDS_REVIEW','REJECTED','CLEARED'), r.created_at ASC`,

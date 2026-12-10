@@ -102,6 +102,24 @@ export async function getSignatoryStudentRecords(signatory_role) {
   return result;
 }
 
+export async function getActiveStudentDirectory() {
+  const result = await apiRequest('/staff/student-directory');
+  return Array.isArray(result?.students) ? result.students : [];
+}
+
+export function filterToActiveStudents(records = [], students = []) {
+  const ids = new Set(students.flatMap((student) => [student.student_id, student.school_or_emp_id]
+    .filter(Boolean).map((value) => String(value).trim().toUpperCase())));
+  const emails = new Set(students.map((student) => String(student.institutional_email || student.email || '').trim().toLowerCase()).filter(Boolean));
+  const userIds = new Set(students.map((student) => String(student.user_id || student.id || '')).filter(Boolean));
+  return records.filter((record) => {
+    const id = String(record.student_id || record.school_or_emp_id || record.studentId || '').trim().toUpperCase();
+    const email = String(record.institutional_email || record.email || '').trim().toLowerCase();
+    const userId = String(record.student_user_id || record.user_id || '');
+    return (id && ids.has(id)) || (email && emails.has(email)) || (userId && userIds.has(userId));
+  });
+}
+
 export async function saveSignatoryStudentRecord({
   signatory_role,
   student_id,

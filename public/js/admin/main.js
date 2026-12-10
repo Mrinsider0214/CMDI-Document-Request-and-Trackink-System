@@ -1,7 +1,7 @@
 import { initAuth } from './auth.js';
 import { apiRequest, getSessionUser, logout } from './api.js';
 import { bindSignatoryChecklist, filterUnresolvedClearances } from './workspace-ui.js';
-import { getSignatoryStudentRecords, saveSignatoryStudentRecord } from '../guidanceClearanceClient.js';
+import { getActiveStudentDirectory, getSignatoryStudentRecords, filterToActiveStudents, saveSignatoryStudentRecord } from '../guidanceClearanceClient.js';
 import { getLocalSignatoryStudentRecords, saveLocalSignatoryStudentRecord } from '../local-demo-store.js';
 
 const WORKSPACES = {
@@ -57,6 +57,12 @@ async function enterWorkspace(user, initialWorkspace) {
     if (workspaceRole !== role) throw new Error('The server workspace role does not match the account role.');
     workspace.role = role;
     workspace.queues ||= {};
+    try { workspace.queues.activeStudents = await getActiveStudentDirectory(); }
+    catch { workspace.queues.activeStudents = []; }
+    const activeStudents = workspace.queues.activeStudents;
+    for (const key of ['clearance', 'clearanceRecords', 'finalClearanceSignOff', 'academicEndorsement', 'goodMoralProcessing', 'paymentVerification', 'verifiedPayments']) {
+      if (Array.isArray(workspace.queues[key])) workspace.queues[key] = filterToActiveStudents(workspace.queues[key], activeStudents);
+    }
     if (Array.isArray(workspace.queues.clearance)) workspace.queues.clearance = filterUnresolvedClearances(workspace.queues.clearance);
     if (Array.isArray(workspace.queues.finalClearanceSignOff)) workspace.queues.finalClearanceSignOff = filterUnresolvedClearances(workspace.queues.finalClearanceSignOff);
     const module = await WORKSPACES[role]();
@@ -187,12 +193,12 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
   let masterRecordRevision = 0;
   const refreshRecords = async () => {
     const revisionAtStart = masterRecordRevision;
-    const localRecords = (await getLocalSignatoryStudentRecords(roleCode)).map(normalizeStudentRecord);
+    const localRecords = filterToActiveStudents((await getLocalSignatoryStudentRecords(roleCode)).map(normalizeStudentRecord), workspace.queues?.activeStudents || []);
     const merged = new Map();
     for (const record of records.map(normalizeStudentRecord)) merged.set(recordKey(record), record);
     for (const record of localRecords) merged.set(recordKey(record), record);
     try {
-      const remoteRecords = (await getSignatoryStudentRecords(roleCode)).records || [];
+      const remoteRecords = filterToActiveStudents((await getSignatoryStudentRecords(roleCode)).records || [], workspace.queues?.activeStudents || []);
       // The API master record is canonical; timestamps from different clocks are not comparable.
       if (revisionAtStart === masterRecordRevision) {
         for (const record of remoteRecords.map(normalizeStudentRecord)) merged.set(recordKey(record), record);

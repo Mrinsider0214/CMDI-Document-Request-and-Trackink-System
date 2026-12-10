@@ -147,24 +147,26 @@ router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADM
     const [rows] = await connection.execute('SELECT * FROM student_master_records WHERE id = ? AND is_active = 1 FOR UPDATE', [req.params.id]);
     student = rows[0];
     if (!student) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
-    if (student.user_id) await connection.execute('UPDATE users SET is_active = 0 WHERE id = ? AND portal_type = \'student\'', [student.user_id]);
-    if (student.user_id) await connection.execute(
-      `UPDATE clearance_records SET status = 'HOLD', remarks = 'Student ID not Found', acted_by_user_id = NULL
-        WHERE student_user_id = ? AND EXISTS (
-          SELECT 1 FROM document_requests r WHERE r.student_user_id = clearance_records.student_user_id
-            AND r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
-        )`, [student.user_id],
-    );
+    if (!student.user_id) {
+      const [linkedUsers] = await connection.execute(
+        'SELECT id FROM users WHERE portal_type = \'student\' AND (school_or_emp_id = ? OR LOWER(email) = LOWER(?)) LIMIT 1 FOR UPDATE',
+        [student.student_id, student.institutional_email],
+      );
+      student.user_id = linkedUsers[0]?.id || null;
+    }
+    if (student.user_id) {
+      await connection.execute('UPDATE users SET is_active = 0 WHERE id = ? AND portal_type = \'student\'', [student.user_id]);
+      await connection.execute('DELETE FROM clearance_records WHERE student_user_id = ?', [student.user_id]);
+    }
     await connection.execute('DELETE FROM student_master_records WHERE id = ?', [req.params.id]);
     await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_DELETED', targetType: 'student_master_record', targetId: req.params.id,
       details: { studentId: student.student_id, linkedUserId: student.user_id } }, connection);
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }
-  await deleteStudentSignatoryRecords(student.student_id);
+  await deleteStudentSignatoryRecords(student.student_id, student.institutional_email);
   await syncCmdiStudentIdentity({ old_student_id: student.student_id, old_email: student.institutional_email, deleted: true });
-  const reevaluations = await reevaluateAllActiveRequestsForStudent(student.student_id, { studentNotFound: true });
-  return res.json({ success: true, data: { deleted: true, reevaluations } });
+  return res.json({ success: true, data: { deleted: true } });
 }));
 
 router.use(requireRoles('I.T.'));

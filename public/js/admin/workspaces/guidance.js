@@ -1,5 +1,5 @@
 import { apiRequest, getSessionUser } from '../api.js';
-import { submitSignatoryHumanReview } from '../../guidanceClearanceClient.js';
+import { submitSignatoryHumanReview, getActiveStudentDirectory, filterToActiveStudents } from '../../guidanceClearanceClient.js';
 import { syncHumanClearanceDecision } from '../../local-demo-store.js';
 import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
@@ -7,8 +7,9 @@ export const title = 'Guidance Counselor';
 export const subtitle = 'Guidance clearance decisions and Good Moral Certificate processing.';
 
 function render(container, data) {
-  const clearances = sortRequestsFifo(filterUnresolvedClearances(data.queues?.clearance || []));
-  const goodMoral = sortRequestsFifo(data.queues?.goodMoralProcessing || []);
+  const activeStudents = data.queues?.activeStudents || [];
+  const clearances = sortRequestsFifo(filterUnresolvedClearances(filterToActiveStudents(data.queues?.clearance || [], activeStudents)));
+  const goodMoral = sortRequestsFifo(filterToActiveStudents(data.queues?.goodMoralProcessing || [], activeStudents));
   container.innerHTML =
     '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>' +
     '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Guidance clearance queue</h2><p class="panel-description">Approve or place a documented hold on Guidance Counselor clearance records.</p></div><span class="role-pill">' + clearances.length + ' records</span></header>' +
@@ -28,7 +29,7 @@ function render(container, data) {
     templates: ['Pending guidance requirement', 'Required counseling follow-up', 'Other deficiency — add details below'],
     reload: () => load(container),
   });
-  loadAiGuidanceQueue(container);
+  loadAiGuidanceQueue(container, activeStudents);
   if (!container.dataset.guidanceBound) {
     container.dataset.guidanceBound = 'true';
     container.addEventListener('input', (event) => {
@@ -56,7 +57,7 @@ function render(container, data) {
   }
 }
 
-async function loadAiGuidanceQueue(container) {
+async function loadAiGuidanceQueue(container, activeStudents = null) {
   const target = container.querySelector('[data-ai-guidance-queue]');
   if (!target) return;
   if (!target.dataset.reviewBound) {
@@ -91,7 +92,7 @@ async function loadAiGuidanceQueue(container) {
           notes,
         });
         items.splice(Number(button.dataset.index), 1);
-        await loadAiGuidanceQueue(container);
+        await loadAiGuidanceQueue(container, activeStudents);
       } catch (error) {
         setNotice(container, error.message || 'The Guidance review could not be submitted.', 'error');
         button.disabled = false;
@@ -102,8 +103,11 @@ async function loadAiGuidanceQueue(container) {
     const response = await fetch('/api/clearance/guidance/review-queue');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { items = [] } = await response.json();
-    target.guidanceQueueItems = items;
-    target.innerHTML = items.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>Request</th><th>Student ID</th><th>Reasons</th><th>Actions</th></tr></thead><tbody>' + items.map((item, index) =>
+    const directory = activeStudents || await getActiveStudentDirectory();
+    const visibleItems = filterToActiveStudents(items, directory);
+    purgeGuidanceCache(directory);
+    target.guidanceQueueItems = visibleItems;
+    target.innerHTML = visibleItems.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>Request</th><th>Student ID</th><th>Reasons</th><th>Actions</th></tr></thead><tbody>' + visibleItems.map((item, index) =>
       '<tr data-ai-review-row="' + index + '"><td>' + escapeHtml(item.request_id) + '</td><td>' + escapeHtml(item.student_id) + '</td><td>' + escapeHtml((item.reasons || []).join(' · ')) + '</td><td class="cell-actions"><button type="button" class="button button-primary button-small" data-ai-review="APPROVED" data-index="' + index + '">Approve</button> <button type="button" class="button button-secondary button-small" data-ai-review="REJECTED" data-index="' + index + '">Reject</button></td></tr>'
     ).join('') + '</tbody></table></div>' : '<div class="state state-empty">No escalated decisions are waiting for review.</div>';
   } catch (error) {
@@ -111,10 +115,27 @@ async function loadAiGuidanceQueue(container) {
   }
 }
 
+function purgeGuidanceCache(activeStudents) {
+  const key = 'cmdi_guidance_clearance_cache';
+  try {
+    const cache = JSON.parse(localStorage.getItem(key) || '{}');
+    const keep = new Set(activeStudents.map((student) => String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase()).filter(Boolean));
+    const keepEmails = new Set(activeStudents.map((student) => String(student.institutional_email || student.email || '').trim().toLowerCase()).filter(Boolean));
+    for (const [requestId, item] of Object.entries(cache)) {
+      const studentId = String(item.student_id || item.studentId || item.evaluation?.student_id || '').trim().toUpperCase();
+      const email = String(item.email || item.evaluation?.email || '').trim().toLowerCase();
+      if ((studentId && !keep.has(studentId)) || (email && !keepEmails.has(email))) delete cache[requestId];
+    }
+    localStorage.setItem(key, JSON.stringify(cache));
+  } catch { /* The active directory filter still hides orphaned cached entries. */ }
+}
+
 async function load(container) {
   try {
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Guidance Counselor') throw new Error('This queue is not assigned to the signed-in role.');
+    data.queues ||= {};
+    data.queues.activeStudents = await getActiveStudentDirectory();
     render(container, data);
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Guidance workspace could not be loaded.') + '</div></div>';
