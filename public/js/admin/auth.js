@@ -36,36 +36,15 @@ function setVisible(element, visible) {
 
 function clearLoginForm() {
   const form = document.getElementById('login-form');
-  const email = document.getElementById('cmdi-login-email');
   const password = document.getElementById('cmdi-login-secret');
   const toggle = document.querySelector('[data-password-toggle="cmdi-login-secret"]');
-  const clear = () => {
-    form?.reset();
-    for (const input of [email, password]) {
-      if (!input) continue;
-      input.value = '';
-      input.defaultValue = '';
-      input.setAttribute('readonly', '');
-    }
-    if (password) password.type = 'password';
-    if (toggle) {
-      toggle.textContent = 'Show';
-      toggle.setAttribute('aria-pressed', 'false');
-    }
-    message('login-email-error', '');
-  };
-  clear();
-  for (const delay of [0, 50, 150, 300]) window.setTimeout(clear, delay);
-}
-
-function bindLoginFieldUnlock(input) {
-  if (!input) return;
-  const unlock = (event) => {
-    if (event.isTrusted) input.removeAttribute('readonly');
-  };
-  input.addEventListener('focus', unlock);
-  input.addEventListener('pointerdown', unlock);
-  input.addEventListener('keydown', unlock);
+  form?.reset();
+  if (password) password.type = 'password';
+  if (toggle) {
+    toggle.textContent = 'Show';
+    toggle.setAttribute('aria-pressed', 'false');
+  }
+  message('login-email-error', '');
 }
 
 function bindEmail(inputId, errorId) {
@@ -113,9 +92,6 @@ export function initAuth(onAuthenticated) {
   const appView = document.getElementById('admin-app');
   const loginEmailValid = bindEmail('cmdi-login-email', 'login-email-error');
   const registerEmailValid = bindEmail('register-email', 'register-email-error');
-  bindLoginFieldUnlock(document.getElementById('cmdi-login-email'));
-  bindLoginFieldUnlock(document.getElementById('cmdi-login-secret'));
-
   document.querySelectorAll('[data-auth-switch]').forEach((button) => button.addEventListener('click', () => switchAuth(button.dataset.authSwitch)));
   document.querySelectorAll('[data-password-toggle]').forEach((button) => {
     const input = document.getElementById(button.dataset.passwordToggle);

@@ -21,8 +21,8 @@
         <h1 id="login-title" class="auth-title">Staff sign in</h1>
         <p class="auth-description">Access the work queues assigned to your role.</p>
         <form id="login-form" autocomplete="off" novalidate>
-          <div class="field"><label for="cmdi-login-email">Institutional email</label><input id="cmdi-login-email" name="cmdi_login_email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="off" readonly required aria-describedby="login-email-error"><p id="login-email-error" class="field-error" aria-live="polite"></p></div>
-          <div class="field"><label for="cmdi-login-secret">Password</label><div class="password-wrap"><input id="cmdi-login-secret" name="cmdi_login_secret" type="password" autocomplete="new-password" readonly required><button class="password-toggle" data-password-toggle="cmdi-login-secret" type="button" aria-pressed="false">Show</button></div></div>
+          <div class="field"><label for="cmdi-login-email">Institutional email</label><input id="cmdi-login-email" name="cmdi_login_email" type="email" placeholder="name@cmdi.edu.ph" autocomplete="username" required aria-describedby="login-email-error"><p id="login-email-error" class="field-error" aria-live="polite"></p></div>
+          <div class="field"><label for="cmdi-login-secret">Password</label><div class="password-wrap"><input id="cmdi-login-secret" name="cmdi_login_secret" type="password" autocomplete="current-password" required><button class="password-toggle" data-password-toggle="cmdi-login-secret" type="button" aria-pressed="false">Show</button></div></div>
           <p id="login-message" class="form-message" aria-live="polite"></p>
           <div class="auth-actions"><button class="button button-primary" type="submit">Sign In</button><button class="button button-secondary" type="button" data-auth-switch="register">Register</button></div>
         </form>

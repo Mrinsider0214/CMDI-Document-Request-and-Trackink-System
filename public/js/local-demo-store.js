@@ -286,10 +286,12 @@ function purgeTombstonedStudents(state) {
       || (item.user_id != null && userIds.has(String(item.user_id)))
       || (item.request_id != null && requestIds.has(String(item.request_id))));
     const keepUsers = (state.users || []).filter((item) => !userIds.has(String(item.id)));
-    const keepStudents = (state.students || []).filter((item) =>
-      !((id && normalizeStudentId(item.student_id || item.school_or_emp_id) === id)
-        || (email && normalizeStudentEmail(item.institutional_email || item.email) === email)
-        || (item.user_id != null && userIds.has(String(item.user_id))));
+    const keepStudents = (state.students || []).filter((item) => {
+      const matchesStudentId = Boolean(id && normalizeStudentId(item.student_id || item.school_or_emp_id) === id);
+      const matchesEmail = Boolean(email && normalizeStudentEmail(item.institutional_email || item.email) === email);
+      const matchesUser = item.user_id != null && userIds.has(String(item.user_id));
+      return !(matchesStudentId || matchesEmail || matchesUser);
+    });
     const keepRequests = (state.requests || []).filter((item) => !requestIds.has(String(item.id)));
     if (keepUsers.length !== (state.users || []).length) { state.users = keepUsers; changed = true; }
     if (keepStudents.length !== (state.students || []).length) { state.students = keepStudents; changed = true; }
