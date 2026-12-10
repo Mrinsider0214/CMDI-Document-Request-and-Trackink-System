@@ -1,6 +1,8 @@
 // server/routes/clearanceRoutes.js
 const express = require("express");
 const router = express.Router();
+const authenticateJWT = require("../../src/middleware/authenticateJWT");
+const requirePortal = require("../../src/middleware/requirePortal");
 const { runGuidanceStep } = require("../services/guidanceWorkflowService");
 const {
   saveClearanceDecision,
@@ -96,7 +98,7 @@ router.post("/:role/records", async (req, res) => {
   }
 });
 
-router.get("/:role/checklist", async (req, res) => {
+router.get("/:role/checklist", authenticateJWT, requirePortal("staff"), async (req, res) => {
   try {
     const role = normalizeSignatoryRole(req.params.role);
     const { request_id, student_id } = req.query;
@@ -121,7 +123,7 @@ router.get("/:role/checklist", async (req, res) => {
   }
 });
 
-router.post("/:role/checklist", async (req, res) => {
+router.post("/:role/checklist", authenticateJWT, requirePortal("staff"), async (req, res) => {
   try {
     const role = normalizeSignatoryRole(req.params.role);
     const { request_id, student_id, student_name, institutional_email, checked_keys, checklist_json, checked_by, evaluate_ai, agent_context } = req.body;

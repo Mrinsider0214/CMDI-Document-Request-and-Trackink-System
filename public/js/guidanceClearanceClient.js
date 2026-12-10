@@ -1,5 +1,5 @@
 // guidanceClearanceClient.js
-import { localRequest } from './local-demo-store.js';
+import { apiRequest } from './admin/api.js';
 
 const API_BASE = "/api/clearance/guidance";
 const CLEARANCE_API_BASE = "/api/clearance";
@@ -75,7 +75,7 @@ export async function getSignatoryChecklist({ signatory_role, request_id, studen
     .replace(/^CASHIER_FINANCE$/, "CASHIER");
   const query = new URLSearchParams({ request_id, student_id, document_type });
   try {
-    return await localRequest('admin', `/clearance/${encodeURIComponent(role)}/checklist?${query}`, { method: 'GET' });
+    return await apiRequest(`/clearance/${encodeURIComponent(role)}/checklist?${query}`, { method: 'GET' });
   } catch (error) {
     throw new Error(error?.message || 'Checklist could not be loaded.');
   }
@@ -143,7 +143,7 @@ export async function saveSignatoryChecklist({
     agent_context,
   };
   try {
-    return await localRequest('admin', `/clearance/${encodeURIComponent(role)}/checklist`, { method: 'POST', body: payload });
+    return await apiRequest(`/clearance/${encodeURIComponent(role)}/checklist`, { method: 'POST', body: payload });
   } catch (error) {
     throw new Error(error?.message || 'Saving checklist failed.');
   }
