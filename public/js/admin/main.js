@@ -106,7 +106,7 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
   const recordKey = (record) => {
     const roleKey = String(record.role || record.signatory_role || role).trim().toUpperCase().replace(/[\s/-]+/g, '_')
       .replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE').replace(/^CASHIER_FINANCE$/, 'CASHIER');
-    return `${roleKey}:${record.student_id || record.school_or_emp_id}`;
+    return `${roleKey}:${String(record.student_id || record.school_or_emp_id || '').trim().toUpperCase()}`;
   };
   const loadRecordChecklist = (record) => {
     const key = recordKey(record);
@@ -199,13 +199,44 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
     const activeStudents = workspace.queues.activeStudents;
     const localRecords = filterToActiveStudents((await getLocalSignatoryStudentRecords(roleCode)).map(normalizeStudentRecord), activeStudents);
     const merged = new Map();
-    for (const record of filterToActiveStudents(records.map(normalizeStudentRecord), activeStudents)) merged.set(recordKey(record), record);
-    for (const record of localRecords) merged.set(recordKey(record), record);
+    const activeById = new Map();
+    const roleCode = role.trim().toUpperCase().replace(/[\s/-]+/g, '_').replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE').replace(/^CASHIER_FINANCE$/, 'CASHIER');
+    const roleLabels = { GUIDANCE: 'Guidance Counselor', LIBRARIAN: 'Librarian', OSAS: 'OSAS', RESEARCH: 'Research', PROGRAM_HEAD: 'Program Head', CASHIER: 'Cashier / Finance', REGISTRAR: 'Registrar' };
+    const defaults = RECORD_CHECKLIST_DEFAULTS[role] || [];
+    for (const student of activeStudents) {
+      const studentId = String(student.student_id || student.school_or_emp_id || '').trim();
+      if (!studentId) continue;
+      const checklist = defaults.map(([requirement_key, label], sort_order) => ({ requirement_key, label, is_required: true, sort_order, checked: false }));
+      const masterRecord = normalizeStudentRecord({
+        role: roleCode, signatory_role: roleLabels[roleCode] || role,
+        student_id: studentId, school_or_emp_id: studentId,
+        student_name: student.full_name || student.student_name || 'Student',
+        full_name: student.full_name || student.student_name || 'Student',
+        institutional_email: student.institutional_email || student.email || '',
+        email: student.institutional_email || student.email || '',
+        checklist_json: checklist, status: 'PENDING',
+      });
+      activeById.set(String(studentId).trim().toUpperCase(), masterRecord);
+      merged.set(recordKey(masterRecord), masterRecord);
+    }
+    const mergeSavedRecord = (record) => {
+      const normalized = normalizeStudentRecord(record);
+      const key = recordKey(normalized);
+      const master = activeById.get(String(normalized.student_id || '').trim().toUpperCase());
+      const prior = merged.get(key);
+      if (master) merged.set(key, { ...master, ...prior, ...normalized,
+        student_id: master.student_id, school_or_emp_id: master.student_id,
+        student_name: master.student_name, full_name: master.full_name,
+        institutional_email: master.institutional_email, email: master.email,
+      });
+    };
+    for (const record of filterToActiveStudents(records.map(normalizeStudentRecord), activeStudents)) mergeSavedRecord(record);
+    for (const record of localRecords) mergeSavedRecord(record);
     try {
       const remoteRecords = filterToActiveStudents((await getSignatoryStudentRecords(roleCode)).records || [], activeStudents);
       // The API master record is canonical; timestamps from different clocks are not comparable.
       if (revisionAtStart === masterRecordRevision) {
-        for (const record of remoteRecords.map(normalizeStudentRecord)) merged.set(recordKey(record), record);
+        for (const record of remoteRecords.map(normalizeStudentRecord)) mergeSavedRecord(record);
       }
     } catch { /* Keep the shared local store as the offline fallback. */ }
     records = [...merged.values()].sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));

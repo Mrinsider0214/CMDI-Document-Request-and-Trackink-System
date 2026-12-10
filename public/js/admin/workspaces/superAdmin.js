@@ -16,10 +16,10 @@ function deduplicateRecords(source = []) {
   const groups = [];
   for (const record of [...source].sort((a, b) => rank(b) - rank(a))) {
     const id = String(record.student_id || '').trim().toUpperCase();
-    const email = String(record.institutional_email || '').trim().toLowerCase();
-    const matches = groups.filter((group) => (id && group.ids.has(id)) || (email && group.emails.has(email)));
+    if (!id) continue;
+    const matches = groups.filter((group) => group.ids.has(id));
     if (!matches.length) {
-      groups.push({ record: { ...record }, ids: new Set(id ? [id] : []), emails: new Set(email ? [email] : []) });
+      groups.push({ record: { ...record }, ids: new Set([id]) });
       continue;
     }
     const target = matches[0];
@@ -31,7 +31,6 @@ function deduplicateRecords(source = []) {
         signatories_cleared: Math.max(Number(target.record.signatories_cleared || 0), Number(duplicate.record.signatories_cleared || 0)),
       });
       for (const alias of duplicate.ids) target.ids.add(alias);
-      for (const alias of duplicate.emails) target.emails.add(alias);
       groups.splice(groups.indexOf(duplicate), 1);
     }
     target.record.full_name ||= record.full_name;
@@ -41,7 +40,6 @@ function deduplicateRecords(source = []) {
     target.record.program ||= record.program;
     target.record.signatories_cleared = Math.max(Number(target.record.signatories_cleared || 0), Number(record.signatories_cleared || 0));
     if (id) target.ids.add(id);
-    if (email) target.emails.add(email);
   }
   return groups.map((group) => group.record);
 }

@@ -6,6 +6,12 @@ let writeQueue = Promise.resolve();
 let remoteHydrated = false;
 let supabaseConfigErrorLogged = false;
 const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
+const normalizeStudentId = (value) => String(value || '').trim().toUpperCase();
+const MIKAELLA_STUDENT = Object.freeze({
+  full_name: 'Mikaella Atienza', student_id: '01-COLL-24-1232',
+  institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS',
+});
+const ORPHANED_MIKAELLA_ID = '01-COLL-24-9999';
 const STAFF_ROLES = Object.freeze([
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
   'Cashier / Finance', 'Program Head', 'Registrar', 'I.T.', 'SUPER_ADMIN', 'IT_ADMIN',
@@ -103,6 +109,7 @@ function readStore() {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
         let migrated = seedMissingDefaultStaff(parsed);
+        migrated = reconcileStudentMasterRoster(parsed) || migrated;
         migrated = seedTestClearanceProfiles(parsed) || migrated;
         migrated = normalizeProcessingEstimates(parsed) || migrated;
         migrated = normalizeClearanceTiers(parsed) || migrated;
@@ -124,6 +131,7 @@ function readStore() {
   const seeded = seedState();
   seedTestClearanceProfiles(seeded);
   seedMissingDefaultStaff(seeded);
+  reconcileStudentMasterRoster(seeded);
   writeStore(seeded);
   return seeded;
 }
@@ -200,6 +208,109 @@ function seedMissingDefaultStaff(state) {
   }
   if (added) state.counters.user = nextUserId;
   return added;
+}
+
+function reconcileStudentMasterRoster(state) {
+  state.users ||= [];
+  state.students ||= [];
+  state.requests ||= [];
+  state.clearances ||= [];
+  state.signatory_student_records ||= [];
+  state.student_requirement_checks ||= [];
+  let changed = false;
+  const orphanId = normalizeStudentId(ORPHANED_MIKAELLA_ID);
+  const orphanUsers = state.users.filter((user) => user.portal_type === 'student'
+    && normalizeStudentId(user.school_or_emp_id || user.student_id) === orphanId);
+  const orphanUserIds = new Set(orphanUsers.map((user) => String(user.id)));
+  const orphanRequestIds = new Set(state.requests.filter((request) => orphanUserIds.has(String(request.student_user_id))
+    || normalizeStudentId(request.student_id || request.school_or_emp_id) === orphanId).map((request) => String(request.id)));
+  let canonicalUser = state.users.find((user) => user.portal_type === 'student'
+    && normalizeStudentId(user.school_or_emp_id || user.student_id) === normalizeStudentId(MIKAELLA_STUDENT.student_id));
+  for (const user of orphanUsers) {
+    if (user !== canonicalUser && String(user.email || '').trim().toLowerCase() === MIKAELLA_STUDENT.institutional_email) {
+      if (canonicalUser) {
+        user.is_active = false;
+        user.student_master_deleted = true;
+      } else {
+        Object.assign(user, MIKAELLA_STUDENT, { school_or_emp_id: MIKAELLA_STUDENT.student_id, strand_or_course: MIKAELLA_STUDENT.program, is_active: true, student_master_deleted: false });
+        canonicalUser = user;
+      }
+      changed = true;
+    } else if (user !== canonicalUser && user.is_active !== false) {
+      user.is_active = false;
+      user.student_master_deleted = true;
+      changed = true;
+    }
+  }
+  const removeOrphanRelated = (rows) => (rows || []).filter((row) =>
+    normalizeStudentId(row.student_id || row.school_or_emp_id) !== orphanId
+    && !orphanUserIds.has(String(row.student_user_id || row.user_id || ''))
+    && (row.request_id == null || !orphanRequestIds.has(String(row.request_id))));
+  const nextStudents = state.students.filter((student) => normalizeStudentId(student.student_id || student.school_or_emp_id) !== orphanId);
+  if (nextStudents.length !== state.students.length) changed = true;
+  state.students = nextStudents;
+  for (const key of ['signatory_student_records', 'student_requirement_checks', 'clearances']) {
+    const rows = removeOrphanRelated(state[key]);
+    if (rows.length !== state[key].length) changed = true;
+    state[key] = rows;
+  }
+  const nextRequests = state.requests.filter((request) => !orphanRequestIds.has(String(request.id)));
+  if (nextRequests.length !== state.requests.length) changed = true;
+  state.requests = nextRequests;
+  for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
+    const store = state[key];
+    if (Array.isArray(store)) {
+      const next = removeOrphanRelated(store);
+      if (next.length !== store.length) changed = true;
+      state[key] = next;
+    } else if (store && typeof store === 'object') {
+      for (const storeKey of Object.keys(store)) {
+        if (normalizeStudentId(storeKey) === orphanId || orphanRequestIds.has(String(storeKey))) {
+          delete store[storeKey];
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const idKey = normalizeStudentId(MIKAELLA_STUDENT.student_id);
+  const duplicates = state.students.filter((student) => normalizeStudentId(student.student_id || student.school_or_emp_id) === idKey);
+  let master = duplicates.find((student) => canonicalUser && String(student.user_id) === String(canonicalUser.id)) || duplicates[0];
+  if (!master) {
+    state.counters ||= {};
+    state.counters.studentMaster ||= Math.max(1, ...state.students.map((student) => Number(student.id) + 1).filter(Number.isFinite));
+    master = { id: nextId(state, 'studentMaster'), ...MIKAELLA_STUDENT, user_id: canonicalUser?.id || null, created_at: new Date().toISOString() };
+    state.students.push(master);
+    changed = true;
+  }
+  if (duplicates.length > 1) {
+    state.students = state.students.filter((student) => normalizeStudentId(student.student_id || student.school_or_emp_id) !== idKey || student === master);
+    changed = true;
+  }
+  const nextMaster = { ...MIKAELLA_STUDENT, user_id: canonicalUser?.id || master.user_id || null };
+  if (Object.entries(nextMaster).some(([key, value]) => master[key] !== value)) changed = true;
+  Object.assign(master, nextMaster, { updated_at: master.updated_at || new Date().toISOString() });
+  if (canonicalUser) {
+    const identity = { ...MIKAELLA_STUDENT, strand_or_course: MIKAELLA_STUDENT.program, is_active: true, student_master_deleted: false };
+    if (Object.entries(identity).some(([key, value]) => canonicalUser[key] !== value)) changed = true;
+    Object.assign(canonicalUser, identity);
+  }
+  for (const [role, requirements] of Object.entries(LOCAL_SIGNATORY_RECORD_REQUIREMENTS)) {
+    let record = state.signatory_student_records.find((item) => normalizeChecklistRole(item.role) === role
+      && normalizeStudentId(item.student_id) === idKey);
+    if (!record) {
+      record = { student_id: MIKAELLA_STUDENT.student_id, student_name: MIKAELLA_STUDENT.full_name,
+        institutional_email: MIKAELLA_STUDENT.institutional_email, role,
+        checklist_json: requirements.map(([requirement_key, label]) => ({ requirement_key, label, is_required: true, checked: false })),
+        updated_by: 'SUPER_ADMIN', updated_at: new Date().toISOString() };
+      state.signatory_student_records.push(record);
+      changed = true;
+    } else {
+      if (record.student_name !== MIKAELLA_STUDENT.full_name || record.institutional_email !== MIKAELLA_STUDENT.institutional_email) changed = true;
+      Object.assign(record, { student_name: MIKAELLA_STUDENT.full_name, institutional_email: MIKAELLA_STUDENT.institutional_email });
+    }
+  }
+  return changed;
 }
 
 function seedTestClearanceProfiles(state) {
@@ -329,11 +440,12 @@ export async function initializeSharedStore() {
       const remote = await fetchRemoteStore();
       if (validSharedState(remote)) {
         const addedDefaults = seedMissingDefaultStaff(remote);
+        const reconciledRoster = reconcileStudentMasterRoster(remote);
         const addedTestProfiles = seedTestClearanceProfiles(remote);
         const normalizedEstimates = normalizeProcessingEstimates(remote);
         const normalizedTiers = normalizeClearanceTiers(remote);
         localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-        if (addedDefaults || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
+        if (addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
         remoteHydrated = true;
         return remote;
       }
@@ -357,11 +469,12 @@ export async function refreshSharedStore() {
   const remote = await fetchRemoteStore();
   if (!validSharedState(remote)) return false;
   const addedDefaults = seedMissingDefaultStaff(remote);
+  const reconciledRoster = reconcileStudentMasterRoster(remote);
   const addedTestProfiles = seedTestClearanceProfiles(remote);
   const normalizedEstimates = normalizeProcessingEstimates(remote);
   const normalizedTiers = normalizeClearanceTiers(remote);
   localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-  if (addedDefaults || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
+  if (addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
   window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
   return true;
 }
@@ -476,10 +589,8 @@ function register(portal, body) {
   if (portal === 'student') {
     state.students ||= [];
     const normalizedId = schoolId.trim().toUpperCase();
-    const normalizedEmail = email.trim().toLowerCase();
     const matches = state.students.filter((student) =>
-      String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase() === normalizedId
-      || String(student.institutional_email || student.email || '').trim().toLowerCase() === normalizedEmail);
+      normalizeStudentId(student.student_id || student.school_or_emp_id) === normalizedId);
     const master = [...matches].sort((a, b) => Number(Boolean(b.user_id)) - Number(Boolean(a.user_id))
       || masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
     if (master) {
@@ -847,20 +958,19 @@ export async function getStudentClearanceFlags(requestId, identity = {}) {
   if (seedLocalSignatoryStudentRecords(state)) writeStore(state);
   const request = requestId == null ? null : state.requests.find((item) => String(item.id) === String(requestId));
   const user = request ? state.users.find((item) => item.id === request.student_user_id) || {}
-    : state.users.find((item) => String(item.school_or_emp_id || '').trim().toUpperCase() === String(identity.studentId || '').trim().toUpperCase()
-      || String(item.email || '').trim().toLowerCase() === String(identity.email || '').trim().toLowerCase()) || {};
+    : state.users.find((item) => normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(identity.studentId)) || {};
   const student = (state.students || []).find((item) => String(item.user_id ?? item.student_user_id ?? item.id) === String(request?.student_user_id || user.id)) || {};
   if (!request && !user.id && !identity.studentId && !identity.email) return {};
   const identityId = identity.studentId || user.school_or_emp_id || student.school_or_emp_id || student.student_id || '';
-  const identityEmail = String(identity.email || user.email || student.institutional_email || '').trim().toLowerCase();
+  const identityEmail = String(user.email || student.institutional_email || '').trim().toLowerCase();
   const checklists = {};
   const studentIdentifiers = new Set([
-    request?.id, request?.student_user_id, user.id, identityId,
+    identityId,
     student.school_or_emp_id, student.student_id,
-  ].filter((value) => value != null).map(String));
+  ].filter((value) => value != null).map(normalizeStudentId));
   for (const row of (state.student_requirement_checks || []).filter((item) =>
-    (request && String(item.request_id) === String(request.id)) || studentIdentifiers.has(String(item.student_id))
-      || String(item.institutional_email || '').trim().toLowerCase() === identityEmail)) {
+    (request && String(item.request_id) === String(request.id)) || studentIdentifiers.has(normalizeStudentId(item.student_id))
+      )) {
     const role = normalizeChecklistRole(row.role);
     checklists[role] ||= { items: [], has_saved_checks: true };
     const existingItem = checklists[role].items.find((item) => item.requirement_key === row.requirement_key);
@@ -883,7 +993,7 @@ export async function getStudentClearanceFlags(requestId, identity = {}) {
   })) : [];
   const studentRecordIds = new Set([identityId, user.school_or_emp_id, student.school_or_emp_id, student.student_id].filter(Boolean).map((value) => String(value).trim().toUpperCase()));
   const signatory_student_records = Object.fromEntries((state.signatory_student_records || [])
-    .filter((record) => studentRecordIds.has(String(record.student_id).trim().toUpperCase()) || String(record.institutional_email || '').trim().toLowerCase() === identityEmail)
+    .filter((record) => studentRecordIds.has(String(record.student_id).trim().toUpperCase()))
     .map((record) => [normalizeChecklistRole(record.role), record]));
   for (const [role, record] of Object.entries(signatory_student_records)) {
     checklists[role] = { items: record.checklist_json || [], has_saved_checks: true };
@@ -897,19 +1007,15 @@ export async function getStudentClearanceRecords(studentId, email) {
   const seeded = seedLocalSignatoryStudentRecords(state);
   const idKey = String(studentId || '').trim().toUpperCase();
   const emailKey = String(email || '').trim().toLowerCase();
-  const student = (state.students || []).find((item) => (idKey && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === idKey)
-    || (emailKey && String(item.institutional_email || '').trim().toLowerCase() === emailKey));
-  const user = (state.users || []).find((item) => (idKey && String(item.school_or_emp_id || item.student_id || '').trim().toUpperCase() === idKey)
-    || (emailKey && String(item.email || '').trim().toLowerCase() === emailKey)) || {};
+  const student = (state.students || []).find((item) => idKey && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === idKey);
+  const user = (state.users || []).find((item) => idKey && String(item.school_or_emp_id || item.student_id || '').trim().toUpperCase() === idKey) || {};
   const resolvedId = idKey || String(user.school_or_emp_id || student?.student_id || student?.school_or_emp_id || '').trim().toUpperCase();
   const resolvedEmail = emailKey || String(user.email || student?.institutional_email || '').trim().toLowerCase();
   const profiles = (state.signatory_student_records || []).filter((item) =>
-    (resolvedId && String(item.student_id || '').trim().toUpperCase() === resolvedId)
-    || (resolvedEmail && String(item.institutional_email || '').trim().toLowerCase() === resolvedEmail));
+    resolvedId && String(item.student_id || '').trim().toUpperCase() === resolvedId);
   const studentRequests = (state.requests || []).filter((item) =>
     (user.id && String(item.student_user_id) === String(user.id))
-    || (resolvedId && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === resolvedId)
-    || (resolvedEmail && String(item.email || item.institutional_email || '').trim().toLowerCase() === resolvedEmail))
+    || (resolvedId && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === resolvedId))
     .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   const requestIds = new Set(studentRequests.map((item) => String(item.id)));
   const decisions = (state.clearances || []).filter((item) =>
@@ -1019,8 +1125,7 @@ function clearanceQueueIsActive(state, studentUserId, requestId = null, signator
   if (!studentUser || studentUser.is_active === false || studentUser.student_master_deleted === true) return false;
   const activeMaster = (state.students || []).some((student) =>
     String(student.user_id || '') === String(studentUser.id)
-    || String(student.student_id || '').trim().toUpperCase() === String(studentUser.school_or_emp_id || '').trim().toUpperCase()
-    || String(student.institutional_email || '').trim().toLowerCase() === String(studentUser.email || '').trim().toLowerCase());
+    || normalizeStudentId(student.student_id || student.school_or_emp_id) === normalizeStudentId(studentUser.school_or_emp_id || studentUser.student_id));
   if (!activeMaster) return false;
   const requests = state.requests.filter((request) => String(request.student_user_id) === String(studentUserId)
     && (requestId === null || String(request.id) === String(requestId) || requestId == null)
@@ -1932,13 +2037,15 @@ function studentMasterRoute(state, user, path, method, body) {
   if (path === base && method === 'GET') return { students: state.students.map((record) => masterRecordSummary(state, record)).sort((a, b) => a.full_name.localeCompare(b.full_name)) };
   if (path === base && method === 'POST') {
     const student = validateMasterBody(body);
-    const matches = state.students.filter((item) => String(item.student_id || '').trim().toUpperCase() === student.student_id.trim().toUpperCase()
-      || String(item.institutional_email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase());
+    const matches = state.students.filter((item) => normalizeStudentId(item.student_id) === normalizeStudentId(student.student_id));
+    if (state.students.some((item) => !matches.includes(item)
+      && String(item.institutional_email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase())) {
+      throw new LocalRuleError('This institutional email belongs to a different student ID.', 409, 'STUDENT_EMAIL_CONFLICT');
+    }
     const existing = [...matches].sort((a, b) => Number(Boolean(b.user_id)) - Number(Boolean(a.user_id))
       || masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
-    const account = state.users.find((item) => item.portal_type === 'student' && (
-      String(item.school_or_emp_id || '').trim().toUpperCase() === student.student_id.trim().toUpperCase()
-      || String(item.email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase()));
+    const account = state.users.find((item) => item.portal_type === 'student'
+      && normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(student.student_id));
     if (account) Object.assign(account, { full_name: student.full_name, school_or_emp_id: student.student_id, email: student.institutional_email,
       program_level: account.program_level || student.program_level, strand_or_course: account.strand_or_course || student.program });
     const record = existing || { id: nextId(state, 'studentMaster'), created_at: new Date().toISOString() };
@@ -1959,8 +2066,7 @@ function studentMasterRoute(state, user, path, method, body) {
   try {
     const selector = decodeURIComponent(match[1]);
     record = state.students.find((item) => String(item.id) === selector)
-      || state.students.find((item) => String(item.student_id || '').trim().toUpperCase() === selector.trim().toUpperCase()
-        || String(item.institutional_email || '').trim().toLowerCase() === selector.trim().toLowerCase());
+      || state.students.find((item) => normalizeStudentId(item.student_id) === normalizeStudentId(selector));
   } catch { record = null; }
   if (!record) throw new LocalRuleError('Student master record was not found.', 404, 'STUDENT_MASTER_NOT_FOUND');
   if (method === 'PATCH' || method === 'PUT') {
@@ -1982,19 +2088,15 @@ function studentMasterRoute(state, user, path, method, body) {
   }
   if (method === 'DELETE') {
     const oldId = record.student_id;
-    const oldEmail = String(record.institutional_email || '').trim().toLowerCase();
     const account = state.users.find((item) => String(item.id) === String(record.user_id)
-      || (item.portal_type === 'student' && (String(item.school_or_emp_id || '').trim().toUpperCase() === String(oldId).trim().toUpperCase()
-        || String(item.email || '').trim().toLowerCase() === oldEmail)));
+      || (item.portal_type === 'student' && normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(oldId)));
     const userId = account?.id;
     const requestIds = new Set((state.requests || []).filter((item) =>
       (userId != null && String(item.student_user_id) === String(userId))
-      || String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === String(oldId).trim().toUpperCase()
-      || String(item.email || item.institutional_email || '').trim().toLowerCase() === oldEmail).map((item) => String(item.id)));
+      || normalizeStudentId(item.student_id || item.school_or_emp_id) === normalizeStudentId(oldId)).map((item) => String(item.id)));
     if (account) account.is_active = false;
     state.students = state.students.filter((item) => item.id !== record.id);
-    const matchesStudent = (item) => String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === String(oldId).trim().toUpperCase()
-      || String(item.institutional_email || item.email || '').trim().toLowerCase() === oldEmail
+    const matchesStudent = (item) => normalizeStudentId(item.student_id || item.school_or_emp_id) === normalizeStudentId(oldId)
       || (userId != null && String(item.student_user_id || item.user_id || '') === String(userId))
       || (item.request_id != null && requestIds.has(String(item.request_id)));
     state.signatory_student_records = (state.signatory_student_records || []).filter((item) => !matchesStudent(item));
@@ -2005,7 +2107,7 @@ function studentMasterRoute(state, user, path, method, body) {
       if (Array.isArray(store)) state[key] = store.filter((item) => !matchesStudent(item));
       else if (store && typeof store === 'object') {
         for (const [storeKey, value] of Object.entries(store)) {
-          if (String(storeKey).toLowerCase().includes(oldEmail) || String(storeKey).toUpperCase().includes(String(oldId).toUpperCase())
+          if (normalizeStudentId(storeKey) === normalizeStudentId(oldId)
               || requestIds.has(String(storeKey))
               || (value && typeof value === 'object' && matchesStudent(value))) delete store[storeKey];
         }
@@ -2091,8 +2193,7 @@ async function dispatch(portal, path, method, body, token) {
     if (normalizedPath === '/staff/student-directory' && method === 'GET') {
       return { students: (state.students || []).filter((student) => {
         const account = state.users.find((item) => String(item.id) === String(student.user_id)
-          || (item.portal_type === 'student' && (String(item.school_or_emp_id || '').trim().toUpperCase() === String(student.student_id || '').trim().toUpperCase()
-            || String(item.email || '').trim().toLowerCase() === String(student.institutional_email || '').trim().toLowerCase())));
+          || (item.portal_type === 'student' && normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(student.student_id)));
         return !account || (account.is_active !== false && account.student_master_deleted !== true);
       }).map((student) => ({ ...student, id: student.user_id || student.id })) };
     }

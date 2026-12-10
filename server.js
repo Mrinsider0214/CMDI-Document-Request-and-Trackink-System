@@ -8,7 +8,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const db = require('./src/config/db');
-const { ensureSuperAdminAccount } = require('./src/services/superAdminSeedService');
+const { ensureSuperAdminAccount, reconcileMikaellaStudentMasterRecord } = require('./src/services/superAdminSeedService');
+const { reconcileMikaellaCmdiStore } = require('./server/services/clearanceDecisionRepo');
 const errorHandler = require('./src/middleware/errorHandler');
 const studentAuthRoutes = require('./src/routes/studentAuth.routes');
 const adminAuthRoutes = require('./src/routes/adminAuth.routes');
@@ -94,7 +95,7 @@ if (require.main === module) {
   const server = app.listen(port, () => {
     process.stdout.write(`CMDI tracking server listening on port ${port} (${process.env.TZ || 'Asia/Manila'}).\n`);
     if (db.isConfigured !== false) {
-      ensureSuperAdminAccount().catch((error) => {
+      Promise.all([ensureSuperAdminAccount(), reconcileMikaellaStudentMasterRecord(), reconcileMikaellaCmdiStore()]).catch((error) => {
         const detail = error.code || error.message || 'connection failed';
         process.stderr.write(`Warning: Super Admin startup upsert failed; MySQL-backed login may be unavailable. ${detail}\n`);
       });

@@ -62,16 +62,16 @@ router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), 
               (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
                 WHERE cr.student_user_id = sm.user_id AND cr.status = 'CLEARED') AS signatories_cleared
          FROM student_master_records sm
-        WHERE LOWER(TRIM(sm.student_id)) = LOWER(?) OR LOWER(TRIM(sm.institutional_email)) = LOWER(?)
+        WHERE UPPER(TRIM(sm.student_id)) = UPPER(TRIM(?))
         ORDER BY sm.is_active DESC, signatories_cleared DESC, sm.updated_at DESC LIMIT 1 FOR UPDATE`,
-      [student.student_id, student.institutional_email],
+      [student.student_id],
     );
     const existing = masterMatches[0] || null;
     const [matches] = await connection.execute(
       `SELECT id, portal_type FROM users
-        WHERE (LOWER(TRIM(school_or_emp_id)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) OR id = ?)
+        WHERE (UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?)) OR id = ?)
         LIMIT 1 FOR UPDATE`,
-      [student.student_id, student.institutional_email, existing?.user_id || 0],
+      [student.student_id, existing?.user_id || 0],
     );
     const linkedUser = matches[0];
     if (linkedUser && linkedUser.portal_type !== 'student') {
@@ -133,8 +133,8 @@ const updateStudentMasterRecord = asyncRoute(async (req, res) => {
     );
     if (matches.length) { const error = new Error('Student ID or institutional email is already assigned to another student account.'); error.status = 409; error.code = 'STUDENT_IDENTITY_CONFLICT'; throw error; }
     const [linked] = await connection.execute(
-      `SELECT id FROM users WHERE portal_type = 'student' AND (id = ? OR school_or_emp_id = ? OR email = ?) LIMIT 1 FOR UPDATE`,
-      [prior.user_id || 0, prior.student_id, prior.institutional_email],
+      `SELECT id FROM users WHERE portal_type = 'student' AND (id = ? OR UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?))) LIMIT 1 FOR UPDATE`,
+      [prior.user_id || 0, prior.student_id],
     );
     const userId = linked[0]?.id || null;
     if (userId) await connection.execute(
@@ -172,16 +172,16 @@ router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADM
     const numericSelector = /^\d+$/.test(selector) ? Number(selector) : 0;
     const [rows] = await connection.execute(
       `SELECT * FROM student_master_records
-        WHERE is_active = 1 AND (id = ? OR LOWER(TRIM(student_id)) = LOWER(?) OR LOWER(TRIM(institutional_email)) = LOWER(?))
+        WHERE is_active = 1 AND (id = ? OR UPPER(TRIM(student_id)) = UPPER(TRIM(?)))
         ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE`,
-      [numericSelector, selector, selector, numericSelector],
+      [numericSelector, selector, numericSelector],
     );
     student = rows[0];
     if (!student) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
     if (!student.user_id) {
       const [linkedUsers] = await connection.execute(
-        'SELECT id FROM users WHERE portal_type = \'student\' AND (school_or_emp_id = ? OR LOWER(email) = LOWER(?)) LIMIT 1 FOR UPDATE',
-        [student.student_id, student.institutional_email],
+        'SELECT id FROM users WHERE portal_type = \'student\' AND UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?)) LIMIT 1 FOR UPDATE',
+        [student.student_id],
       );
       student.user_id = linkedUsers[0]?.id || null;
     }

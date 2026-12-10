@@ -11,6 +11,61 @@ const SUPER_ADMIN = Object.freeze({
   portal_type: 'staff',
   role: 'SUPER_ADMIN',
 });
+const MIKAELLA = Object.freeze({
+  full_name: 'Mikaella Atienza', student_id: '01-COLL-24-1232',
+  institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS',
+});
+
+async function reconcileMikaellaStudentMasterRecord() {
+  if (db.isConfigured === false) return { seeded: false, reason: 'database_not_configured' };
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [orphanUsers] = await connection.execute(
+      "SELECT id, email FROM users WHERE portal_type = 'student' AND UPPER(TRIM(school_or_emp_id)) = '01-COLL-24-9999' FOR UPDATE",
+    );
+    const [canonicalUsers] = await connection.execute(
+      "SELECT id FROM users WHERE portal_type = 'student' AND UPPER(TRIM(school_or_emp_id)) = ? FOR UPDATE",
+      [MIKAELLA.student_id],
+    );
+    let canonicalUserId = canonicalUsers[0]?.id || null;
+    for (const orphan of orphanUsers) {
+      await connection.execute('DELETE FROM clearance_records WHERE student_user_id = ?', [orphan.id]);
+      if (!canonicalUserId && String(orphan.email || '').trim().toLowerCase() === MIKAELLA.institutional_email) {
+        await connection.execute(
+          'UPDATE users SET full_name = ?, school_or_emp_id = ?, email = ?, program_level = ?, strand_or_course = ?, is_active = 1 WHERE id = ?',
+          [MIKAELLA.full_name, MIKAELLA.student_id, MIKAELLA.institutional_email, MIKAELLA.program_level, MIKAELLA.program, orphan.id],
+        );
+        canonicalUserId = orphan.id;
+      } else {
+        await connection.execute("UPDATE users SET is_active = 0 WHERE id = ?", [orphan.id]);
+      }
+    }
+    await connection.execute("DELETE FROM student_master_records WHERE UPPER(TRIM(student_id)) = '01-COLL-24-9999'");
+    const [masters] = await connection.execute(
+      'SELECT id, user_id, program_level, program FROM student_master_records WHERE UPPER(TRIM(student_id)) = ? ORDER BY is_active DESC, id LIMIT 1 FOR UPDATE',
+      [MIKAELLA.student_id],
+    );
+    const master = masters[0];
+    const userId = canonicalUserId;
+    if (master) {
+      await connection.execute(
+        'UPDATE student_master_records SET user_id = COALESCE(user_id, ?), full_name = ?, student_id = ?, institutional_email = ?, program_level = ?, program = ?, is_active = 1 WHERE id = ?',
+        [userId, MIKAELLA.full_name, MIKAELLA.student_id, MIKAELLA.institutional_email, master.program_level || MIKAELLA.program_level, master.program || MIKAELLA.program, master.id],
+      );
+    } else {
+      await connection.execute(
+        'INSERT INTO student_master_records (user_id, full_name, student_id, institutional_email, program_level, program) VALUES (?, ?, ?, ?, ?, ?)',
+        [userId, MIKAELLA.full_name, MIKAELLA.student_id, MIKAELLA.institutional_email, MIKAELLA.program_level, MIKAELLA.program],
+      );
+    }
+    await connection.commit();
+    return { seeded: true };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally { connection.release(); }
+}
 
 async function ensureSuperAdminAccount() {
   if (db.isConfigured === false) return { seeded: false, reason: 'database_not_configured' };
@@ -49,4 +104,4 @@ async function ensureSuperAdminAccount() {
   return { seeded: true, updated: false };
 }
 
-module.exports = { ensureSuperAdminAccount };
+module.exports = { ensureSuperAdminAccount, reconcileMikaellaStudentMasterRecord };

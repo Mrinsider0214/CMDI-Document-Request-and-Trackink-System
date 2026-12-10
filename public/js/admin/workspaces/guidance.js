@@ -120,11 +120,9 @@ function purgeGuidanceCache(activeStudents) {
   try {
     const cache = JSON.parse(localStorage.getItem(key) || '{}');
     const keep = new Set(activeStudents.map((student) => String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase()).filter(Boolean));
-    const keepEmails = new Set(activeStudents.map((student) => String(student.institutional_email || student.email || '').trim().toLowerCase()).filter(Boolean));
     for (const [requestId, item] of Object.entries(cache)) {
       const studentId = String(item.student_id || item.studentId || item.evaluation?.student_id || '').trim().toUpperCase();
-      const email = String(item.email || item.evaluation?.email || '').trim().toLowerCase();
-      if ((studentId && !keep.has(studentId)) || (email && !keepEmails.has(email))) delete cache[requestId];
+      if (studentId && !keep.has(studentId)) delete cache[requestId];
     }
     localStorage.setItem(key, JSON.stringify(cache));
   } catch { /* The active directory filter still hides orphaned cached entries. */ }

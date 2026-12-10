@@ -58,18 +58,18 @@ router.post('/register', registrationValidators, validateRequest, asyncRoute(asy
               (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
                 WHERE cr.student_user_id = sm.user_id AND cr.status = 'CLEARED') AS signatories_cleared
          FROM student_master_records sm
-        WHERE LOWER(TRIM(sm.student_id)) = LOWER(?) OR LOWER(TRIM(sm.institutional_email)) = LOWER(?)
+        WHERE UPPER(TRIM(sm.student_id)) = UPPER(TRIM(?))
         ORDER BY sm.is_active DESC, signatories_cleared DESC, sm.updated_at DESC LIMIT 1 FOR UPDATE`,
-      [requestedStudentId, email],
+      [requestedStudentId],
     );
     const master = masterMatches[0] || null;
     const studentId = master?.student_id || requestedStudentId;
     const studentEmail = master?.institutional_email || email;
     const [existingUsers] = await connection.execute(
       `SELECT id, portal_type FROM users
-        WHERE LOWER(TRIM(school_or_emp_id)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) OR id = ?
+        WHERE UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?)) OR id = ?
         LIMIT 1 FOR UPDATE`,
-      [studentId, studentEmail, master?.user_id || 0],
+      [studentId, master?.user_id || 0],
     );
     if (existingUsers[0]) {
       const error = new Error(existingUsers[0].portal_type === 'student'
