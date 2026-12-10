@@ -45,6 +45,22 @@ async function runSingleSignatoryStep(signatoryRole, requestRecord) {
   const stillActive = async () => !requestStates.some((value) => ['CANCELLED', 'CANCELED'].includes(value))
     && !(await isRequestCancelled(requestRecord.request_id));
   if (role === "GUIDANCE") return runGuidanceStep(evaluationRecord, { shouldPersist: stillActive });
+  if (role === "PROGRAM_HEAD") {
+    const items = studentRecord?.checklist_json || studentRecord?.items || [];
+    const missing = items.filter((item) => item.is_required !== false && item.checked !== true);
+    const evaluation = {
+      request_id: requestRecord.request_id, student_id: requestRecord.student_id,
+      signatory_role: role, decision: !studentRecord ? "NEEDS_REVIEW" : missing.length ? "NEEDS_REVIEW" : "APPROVED",
+      actor_type: "ai_agent", agent_id: "program-head-clearance-agent-v1", reviewed_by: null,
+      confidence: studentRecord ? (missing.length ? 0.85 : 0.98) : 0.85,
+      reasons: !studentRecord ? ["Student ID not Found"] : missing.length
+        ? missing.map((item) => `Missing requirement: ${item.label || item.requirement_key}`)
+        : ["All required signatory requirements are met."], evaluated_at: new Date().toISOString(),
+    };
+    if (!(await stillActive())) return { cancelled: true };
+    const storage = await saveClearanceDecision(evaluation);
+    return { evaluation, routing: mapDecisionToWorkflow(evaluation), storage };
+  }
   if (!SUPPORTED_ROLES.includes(role)) throw new TypeError(`Unsupported signatory role: ${signatoryRole}`);
   const evaluation = await evaluateSignatoryClearance(role, evaluationRecord);
   if (!(await stillActive())) return { cancelled: true };
@@ -81,6 +97,8 @@ async function runFullClearancePipeline(requestRecord) {
 
   const firstBlockedStep = steps.find((step) => step.evaluation.decision !== "APPROVED");
   const routingStep = firstBlockedStep || steps.at(-1);
+  const officeStatus = getManilaOfficeStatus(new Date(), Boolean(requestRecord.queued_for_next_day), requestRecord.next_working_day);
+  const allCleared = requiredSignatories.every((role) => steps.some((step) => step.signatory_role === role && step.evaluation.decision === 'APPROVED'));
   return {
     request_id: requestRecord.request_id,
     student_id: requestRecord.student_id,
@@ -90,7 +108,26 @@ async function runFullClearancePipeline(requestRecord) {
     all_upstream_clearances_approved: allUpstreamApproved,
     routing: routingStep?.routing || null,
     next_signatory: firstBlockedStep?.signatory_role || null,
+    clearance_complete: allCleared,
+    clearance_stage: allCleared ? "Clearance Cleared" : "Clearance on Hold",
+    office_hours_notice: officeStatus.closed
+      ? `AI Clearance verification runs 24/7 and reflects live requirement records immediately. Signatory offices and Registrar counters operate Monday–Friday, 8:00 AM–5:00 PM (closed on weekends). Manual office review for HOLD items, physical processing, and counter release are queued for the next working day window: ${officeStatus.nextWorkingDay}.`
+      : "AI Clearance verification runs 24/7 and reflects live requirement records immediately. Signatory offices and Registrar counters operate Monday–Friday, 8:00 AM–5:00 PM (closed on weekends).",
+    evaluation_note: officeStatus.closed
+      ? `AI verification completed immediately. Manual office review, physical processing, and counter release are queued for ${officeStatus.nextWorkingDay}.`
+      : "AI verification completed immediately; office review and counter processing are available during regular office hours.",
   };
+}
+
+function getManilaOfficeStatus(now = new Date(), queuedForNextDay = false, suppliedNextWorkingDay = null) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now).reduce((result, part) => (result[part.type] = part.value, result), {});
+  const closed = queuedForNextDay || ['Sat', 'Sun'].includes(parts.weekday) || Number(parts.hour) < 8 || Number(parts.hour) >= 17;
+  const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+  if (Number(parts.hour) >= 17 || ['Sat', 'Sun'].includes(parts.weekday) || (queuedForNextDay && Number(parts.hour) >= 8)) do {
+    date.setUTCDate(date.getUTCDate() + 1);
+  } while ([0, 6].includes(date.getUTCDay()));
+  return { closed, nextWorkingDay: suppliedNextWorkingDay || date.toISOString().slice(0, 10) };
 }
 
 async function reevaluateActiveHeldRequests(signatoryRole, studentId) {

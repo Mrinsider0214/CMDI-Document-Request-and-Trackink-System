@@ -24,6 +24,7 @@ let activeTab = 'overview';
 let refreshTimer = null;
 let pendingCancelRequestId = null;
 const clearanceEvaluationsInFlight = new Map();
+const clearanceEvaluatedRequests = new Set();
 
 const clearanceStudentFlags = {
   has_open_guidance_hold: false,
@@ -52,11 +53,12 @@ const clearanceStudentFlags = {
   record_discrepancy_flag: false,
 };
 
-async function evaluateStudentClearance(request, documentRecord) {
+async function evaluateStudentClearance(request, documentRecord, { force = false } = {}) {
   if (!request?.id || !documentRecord) return null;
   if ([request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(/[\s/-]+/g, '_')))) return null;
   const key = String(request.id);
   if (clearanceEvaluationsInFlight.has(key)) return clearanceEvaluationsInFlight.get(key);
+  if (!force && clearanceEvaluatedRequests.has(key)) return null;
   const user = getSessionUser() || {};
   const documentCode = String(documentRecord.code || documentRecord.name || '').toUpperCase();
   const documentType = documentCode.includes('FORM') && documentCode.includes('137') ? 'FORM_137'
@@ -71,8 +73,11 @@ async function evaluateStudentClearance(request, documentRecord) {
       const result = await evaluateAllClearances({
         ...flags,
         request_id: request.id,
+        email: studentData.email || user.email || request.email,
         status: request.status,
         workflow_stage: request.workflow_stage,
+        queued_for_next_day: request.queued_for_next_day,
+        next_working_day: request.next_working_day || request.nextWorkingDay,
         student_id: studentData.school_or_emp_id || studentData.student_id || user.schoolOrEmpId || request.school_or_emp_id || request.student_id || request.student_user_id || user.id,
         document_type: documentType,
         checklists: studentData.checklists || {},
@@ -80,6 +85,7 @@ async function evaluateStudentClearance(request, documentRecord) {
         prior_signatory_records: studentData.prior_signatory_records || [],
       });
       const clearances = await syncClearanceAgentResults(request.id, result);
+      clearanceEvaluatedRequests.add(key);
       if (snapshot && String(activeStudentRequest()?.id) === key) {
         snapshot.clearances = clearances;
         renderClearance(clearances, activeStudentRequest());
@@ -88,6 +94,7 @@ async function evaluateStudentClearance(request, documentRecord) {
       }
       return result;
     } catch (error) {
+      clearanceEvaluatedRequests.delete(key);
       const description = document.getElementById('prerequisite-message');
       if (description) description.textContent = 'Clearance evaluation could not be loaded: ' + (error.message || 'Please try again.');
       return null;
@@ -108,6 +115,7 @@ function activeStudentRequest() {
 
 function resetStudentViews() {
   snapshot = null;
+  clearanceEvaluatedRequests.clear();
   activeTab = 'overview';
   document.getElementById('request-success-modal')?.classList.add('hidden');
   document.getElementById('user-greeting').textContent = '';
@@ -325,10 +333,22 @@ function applySnapshot(data) {
   renderDashboard(data);
   renderClearance(data.clearances || [], activeStudentRequest());
   renderPickup(data.requests || []);
+  const active = activeStudentRequest();
+  const doc = active && ((data.documents || data.catalog || []).find((item) => String(item.id) === String(active.document_id))
+    || { code: active.document_code || active.document_type, name: active.document_name });
+  if (active && doc && !clearanceEvaluatedRequests.has(String(active.id))) void evaluateStudentClearance(active, doc);
   wizardPromise?.then((wizard) => {
     wizard?.refreshClearances();
     wizard?.resumeActiveRequest(activeStudentRequest());
   });
+}
+
+function reevaluateActiveClearance() {
+  const active = activeStudentRequest();
+  if (!active) return Promise.resolve(null);
+  const doc = ((snapshot?.documents || snapshot?.catalog || []).find((item) => String(item.id) === String(active.document_id)))
+    || { code: active.document_code || active.document_type, name: active.document_name };
+  return evaluateStudentClearance(active, doc, { force: true });
 }
 
 async function refreshDashboard() {
@@ -390,7 +410,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('cmdi:student-sync-request', async () => {
     const button = document.querySelector('[data-pickup-sync]');
     if (button) { button.disabled = true; button.textContent = 'Syncing…'; }
-    try { await refreshSharedStore(); await refreshDashboard(); }
+    try { await refreshSharedStore(); await refreshDashboard(); await reevaluateActiveClearance(); }
     catch (error) { showPickupError(error); }
     finally {
       const current = document.querySelector('[data-pickup-sync]');
@@ -417,6 +437,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       await refreshSharedStore();
       await refreshDashboard();
+      await reevaluateActiveClearance();
       button.textContent = 'Synced';
       window.setTimeout(() => { button.textContent = 'Sync'; }, 1500);
     } catch {

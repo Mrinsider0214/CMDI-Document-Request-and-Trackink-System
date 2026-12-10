@@ -525,6 +525,8 @@ function evaluateCutoff(settings, now = new Date()) {
   let reason = 'OPEN';
   if (weekend) reason = 'WEEKEND';
   else if (nonWorkingDays.includes(key)) reason = 'NON_WORKING_DAY';
+  else if (parts.hour < 8) reason = 'BEFORE_OPEN';
+  else if (parts.hour >= 17) reason = 'AFTER_HOURS';
   else {
     const end = String(settings.cutoff_end || '12:00:00').split(':').map(Number);
     const current = parts.hour * 3600 + parts.minute * 60 + parts.second;
@@ -532,7 +534,10 @@ function evaluateCutoff(settings, now = new Date()) {
     if (current > closeAt) reason = 'AFTER_CUTOFF';
   }
   const queued = reason !== 'OPEN';
-  return { status: queued ? 'QUEUED_NEXT_DAY' : 'OPEN', reason, nextWorkingDay: queued ? nextWorkingDay(parts, nonWorkingDays) : null, timeZone: 'Asia/Manila', cutoffStart: settings.cutoff_start, cutoffEnd: settings.cutoff_end };
+  const officeClosed = weekend || nonWorkingDays.includes(key) || parts.hour < 8 || parts.hour >= 17;
+  const officeNextWorkingDay = officeClosed ? (weekend || nonWorkingDays.includes(key) || parts.hour >= 17 ? nextWorkingDay(parts, nonWorkingDays) : key) : null;
+  const nextDay = queued ? (parts.hour < 8 && !weekend && !nonWorkingDays.includes(key) ? key : nextWorkingDay(parts, nonWorkingDays)) : null;
+  return { status: queued ? 'QUEUED_NEXT_DAY' : 'OPEN', reason, nextWorkingDay: nextDay, officeClosed, officeNextWorkingDay, officeHours: 'Monday–Friday, 8:00 AM–5:00 PM', timeZone: 'Asia/Manila', cutoffStart: settings.cutoff_start, cutoffEnd: settings.cutoff_end };
 }
 
 function userClearances(state, userId, requestId = null) {
@@ -571,13 +576,21 @@ function seedLocalSignatoryStudentRecords(state) {
   ];
   for (const profile of profiles) for (const role of Object.keys(LOCAL_SIGNATORY_RECORD_REQUIREMENTS)) {
     const existing = state.signatory_student_records.find((row) => row.student_id === profile.student_id && row.role === role);
-    if (existing) continue;
+    if (existing) {
+      if (profile.student_id === '01-COLL-24-1234' && existing.updated_by === 'System seed') {
+        for (const item of existing.checklist_json || []) {
+          if (role === 'OSAS' && item.requirement_key === 'school_property_returned' && item.checked) { item.checked = false; changed = true; }
+          if (role === 'CASHIER' && item.requirement_key === 'balance_paid' && !item.checked) { item.checked = true; changed = true; }
+        }
+      }
+      continue;
+    }
     state.signatory_student_records.push({
       ...profile,
       role,
       checklist_json: LOCAL_SIGNATORY_RECORD_REQUIREMENTS[role].map(([requirement_key, label]) => ({
         requirement_key, label, is_required: true,
-        checked: !(profile.student_id === '01-COLL-24-1234' && role === 'CASHIER' && requirement_key === 'balance_paid'),
+        checked: !(profile.student_id === '01-COLL-24-1234' && role === 'OSAS' && requirement_key === 'school_property_returned'),
       })),
       updated_by: 'System seed',
       updated_at: new Date(0).toISOString(),
@@ -759,20 +772,33 @@ export async function syncClearanceAgentResults(requestId, pipeline) {
     const role = AGENT_CLEARANCE_ROLES[String(evaluation.signatory_role || step.signatory_role || '').toUpperCase()];
     const record = state.clearances.find((item) => String(item.request_id) === String(request.id) && item.student_user_id === request.student_user_id && item.signatory_role === role);
     const status = statusMap[evaluation.decision];
-    if (!record || !status) continue;
+    if (!status || !role) continue;
+    const liveRecord = (state.signatory_student_records || []).find((item) =>
+      normalizeChecklistRole(item.role) === normalizeChecklistRole(evaluation.signatory_role || step.signatory_role)
+      && String(item.student_id || '').trim().toUpperCase() === String(request.student_id || request.school_or_emp_id || '').trim().toUpperCase());
+    let target = record;
+    if (!target) {
+      target = { id: nextId(state, 'clearance'), student_user_id: request.student_user_id, request_id: request.id, signatory_role: role };
+      state.clearances.push(target);
+    }
     // Preserve a human decision when the agent still approves, but allow new
     // unchecked checklist evidence to downgrade a previously cleared record.
-    if (record.actor_type === 'human' && status === 'CLEARED') continue;
-    record.status = status;
-    record.decision = evaluation.decision;
-    record.actor_type = evaluation.actor_type || 'ai_agent';
-    record.agent_id = evaluation.agent_id || null;
-    record.reviewed_by = evaluation.reviewed_by || null;
-    record.confidence = evaluation.confidence ?? null;
-    record.reasons = Array.isArray(evaluation.reasons) ? evaluation.reasons : [];
-    record.remarks = record.reasons.join(' ');
-    record.updated_at = evaluation.evaluated_at || new Date().toISOString();
+    if (target.actor_type === 'human' && status === 'CLEARED') continue;
+    target.status = status;
+    target.decision = evaluation.decision;
+    target.actor_type = evaluation.actor_type || 'ai_agent';
+    target.agent_id = evaluation.agent_id || null;
+    target.reviewed_by = evaluation.reviewed_by || null;
+    target.confidence = evaluation.confidence ?? null;
+    target.reasons = Array.isArray(evaluation.reasons) ? evaluation.reasons : [];
+    target.remarks = target.reasons.join(' ');
+    target.updated_at = evaluation.evaluated_at || liveRecord?.updated_at || new Date().toISOString();
   }
+  const required = request.required_signatories || requiredSignatories(request.clearance_tier);
+  const records = userClearances(state, request.student_user_id, request.id);
+  const complete = required.length > 0 && required.every((role) => records.some((item) => item.signatory_role === role && item.status === 'CLEARED'));
+  if (complete && request.workflow_stage === 'CLEARANCE_CHECK') request.status = 'Clearance Cleared';
+  request.clearance_evaluation_note = pipeline?.evaluation_note || pipeline?.office_hours_notice || null;
   writeStore(state);
   await writeQueue.catch(() => {});
   return userClearances(state, request.student_user_id, request.id);

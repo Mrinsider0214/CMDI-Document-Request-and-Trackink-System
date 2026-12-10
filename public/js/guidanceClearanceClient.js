@@ -46,9 +46,15 @@ export async function evaluateAllClearances(requestRecord) {
   if (requestRecord?.request_id && await isLocalRequestCancelled(requestRecord.request_id)) {
     return { request_id: requestRecord.request_id, cancelled: true, steps: [] };
   }
-  const result = await postJson(`${CLEARANCE_API_BASE}/evaluate-all`, requestRecord, "Clearance evaluation");
-  if (requestRecord?.request_id) writeCache(requestRecord.request_id, result);
-  return result;
+  const payload = {
+    ...requestRecord,
+    request_id: requestRecord?.request_id ?? requestRecord?.id,
+    student_id: requestRecord?.student_id ?? requestRecord?.school_or_emp_id,
+    email: requestRecord?.email ?? requestRecord?.institutional_email,
+  };
+  const result = await postJson(`${CLEARANCE_API_BASE}/evaluate-all`, payload, "Clearance evaluation");
+  if (payload.request_id) writeCache(payload.request_id, result);
+  return { ...result, request_id: result.request_id || payload.request_id, student_id: result.student_id || payload.student_id };
 }
 
 export async function submitSignatoryHumanReview({

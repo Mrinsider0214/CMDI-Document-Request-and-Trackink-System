@@ -137,21 +137,32 @@ export function renderCutoffBanner(cutoff) {
   const title = document.getElementById('cutoff-title');
   const detail = document.getElementById('cutoff-detail');
   const symbol = banner.querySelector('.status-symbol span');
-  const queued = cutoff?.status === 'QUEUED_NEXT_DAY';
+  let parts = {};
+  try {
+    parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()).reduce((result, part) => (result[part.type] = part.value, result), {});
+  } catch { /* Use server supplied queue status if local time-zone support is unavailable. */ }
+  const closed = ['Sat', 'Sun'].includes(parts.weekday) || Number(parts.hour) < 8 || Number(parts.hour) >= 17;
+  const queued = cutoff?.status === 'QUEUED_NEXT_DAY' || closed;
   banner.classList.toggle('is-queued', queued);
-  title.textContent = queued ? 'Queued for Next Working Day' : "Open for Today's Queue";
+  title.textContent = queued ? 'Office review queued for next working day' : 'AI clearance verification is available 24/7';
   symbol.textContent = queued ? '!' : '✓';
   if (!queued) {
-    detail.textContent = 'Requests submitted now are counted toward the current working-day queue.';
+    detail.textContent = 'AI Clearance verification runs 24/7 and reflects live requirement records immediately. Signatory offices and Registrar counters operate Monday–Friday, 8:00 AM–5:00 PM (closed on weekends). Manual office review, physical processing, and counter release are handled during this window.';
   } else {
     const reason = {
       WEEKEND: 'The request window is closed for the weekend.',
       NON_WORKING_DAY: 'The request window is closed for a non-working day.',
-      AFTER_CUTOFF: 'The noon request window has closed for today.',
-    }[cutoff.reason] || 'This request will be added to the next working-day queue.';
-    detail.textContent = cutoff.nextWorkingDay
-      ? reason + ' Next working day: ' + cutoff.nextWorkingDay + '.'
-      : reason;
+      BEFORE_OPEN: 'Office counters have not opened yet.',
+      AFTER_HOURS: 'Office counters have closed for today.',
+      AFTER_CUTOFF: 'The daily processing cutoff has passed.',
+    }[cutoff.reason] || 'Office review is outside regular office hours.';
+    const date = cutoff.officeNextWorkingDay || cutoff.nextWorkingDay || (() => {
+      const day = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+      if (Number(parts.hour) >= 17 || ['Sat', 'Sun'].includes(parts.weekday)) do { day.setUTCDate(day.getUTCDate() + 1); } while ([0, 6].includes(day.getUTCDay()));
+      return day.toISOString().slice(0, 10);
+    })();
+    detail.textContent = 'AI Clearance verification runs 24/7 and reflects live requirement records immediately. ' + reason + ' Signatory offices and Registrar counters operate Monday–Friday, 8:00 AM–5:00 PM (closed on weekends). Manual office review for HOLD items, physical processing, and counter release are queued for the next working day window: ' + date + '.';
   }
 }
 
