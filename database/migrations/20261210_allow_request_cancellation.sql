@@ -8,3 +8,6 @@ ALTER TABLE document_requests
     'READY_FOR_PICKUP',
     'CANCELLED'
   ) NOT NULL DEFAULT 'SUBMITTED';
+
+ALTER TABLE document_requests
+  ADD COLUMN cancelled_at TIMESTAMP NULL AFTER workflow_stage;

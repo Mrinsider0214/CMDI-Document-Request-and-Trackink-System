@@ -778,6 +778,12 @@ export async function syncClearanceAgentResults(requestId, pipeline) {
   return userClearances(state, request.student_user_id, request.id);
 }
 
+export async function isLocalRequestCancelled(requestId) {
+  await initializeSharedStore();
+  const request = readStore().requests.find((item) => String(item.id) === String(requestId));
+  return Boolean(request && isCancelled(request));
+}
+
 export async function getStudentClearanceFlags(requestId) {
   await initializeSharedStore();
   const state = readStore();
@@ -1099,14 +1105,14 @@ function submitStudentPayment(state, user, body) {
 function cancelStudentRequest(state, user, id) {
   const request = state.requests.find((entry) => String(entry.id) === String(id) && requestBelongsToUser(entry, user));
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
-  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
   if (isCancelled(request)) return { request: { id: request.id, status: 'CANCELLED', workflow_stage: 'CANCELLED' } };
-  if (!['SUBMITTED', 'CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE', 'PAYMENT_VERIFICATION'].includes(stage)
-      || request.payment_verified || request.released_at)
-    throw new LocalRuleError('A request can only be cancelled before payment verification and processing start.', 409, 'REQUEST_NOT_CANCELLABLE');
+  const states = [request.status, request.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(/[\s/-]+/g, '_'));
+  if (states.some((status) => ['COMPLETED', 'RELEASED'].includes(status)) || request.released_at || request.completed_at)
+    throw new LocalRuleError('A completed or released request can no longer be cancelled.', 409, 'REQUEST_NOT_CANCELLABLE');
   const now = new Date().toISOString();
-  request.status = 'CANCELLED';
+  request.status = 'Cancelled';
   request.workflow_stage = 'CANCELLED';
+  request.cancelledAt = now;
   request.cancelled_at = now;
   request.updated_at = now;
   if (request.is_draft) {
@@ -1114,7 +1120,7 @@ function cancelStudentRequest(state, user, id) {
   }
   addAudit(state, user, 'DOCUMENT_REQUEST_CANCELLED', 'document_request', request.id, { trackingCode: request.tracking_code });
   writeStore(state);
-  return { request: { id: request.id, status: request.status, workflow_stage: request.workflow_stage, cancelled_at: now } };
+  return { request: { id: request.id, status: request.status, workflow_stage: request.workflow_stage, cancelledAt: now, cancelled_at: now } };
 }
 
 function getStaffWorkspace(state, user) {

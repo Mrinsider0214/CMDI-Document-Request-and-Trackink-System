@@ -337,6 +337,15 @@ async function getCmdiStudentRequests(role) {
   }
 }
 
+async function isRequestCancelled(requestId) {
+  if (!supabase) return false;
+  const { data, error } = await supabase.from('cmdi_store').select('payload').eq('store_key', 'main_db').maybeSingle();
+  if (error) throw error;
+  const request = (data?.payload?.requests || []).find((item) => String(item.id) === String(requestId));
+  return Boolean(request && [request.status, request.workflow_stage].some((value) =>
+    ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_'))));
+}
+
 async function getSignatoryChecklist({ role, request_id, student_id, document_type }) {
   let requirements = [];
   if (supabase) {
@@ -582,4 +591,5 @@ module.exports = {
   deleteStudentSignatoryRecords,
   syncCmdiStudentIdentity,
   getSavedSignatoryChecklistEvidence,
+  isRequestCancelled,
 };

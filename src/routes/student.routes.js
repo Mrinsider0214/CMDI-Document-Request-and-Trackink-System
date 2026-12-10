@@ -33,7 +33,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const cutoff = evaluateCutoff(new Date(), settings);
   const clearances = await clearanceService.getClearanceStatus(req.user.id);
   const [requests] = await db.execute(
-    `SELECT r.id, r.tracking_code, r.quantity, r.computed_total_fee, r.workflow_stage, r.payment_verified,
+    `SELECT r.id, r.tracking_code, r.quantity, r.computed_total_fee, r.workflow_stage, r.payment_verified, r.cancelled_at,
             r.queued_for_next_day, r.urgent_flag, r.release_window, r.created_at,
             c.code AS document_code, c.name AS document_name, c.processing_days_label
        FROM document_requests r JOIN document_catalog c ON c.id = r.document_id
@@ -154,7 +154,7 @@ router.post('/requests/:id/cancel', asyncRoute(async (req, res) => {
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT id, tracking_code, workflow_stage, payment_verified
+      `SELECT id, tracking_code, workflow_stage, cancelled_at
          FROM document_requests WHERE id = ? AND student_user_id = ? FOR UPDATE`,
       [req.params.id, req.user.id],
     );
@@ -165,23 +165,23 @@ router.post('/requests/:id/cancel', asyncRoute(async (req, res) => {
     }
     if (['CANCELLED', 'CANCELED'].includes(String(request.workflow_stage).toUpperCase())) {
       await connection.commit();
-      return res.json({ success: true, data: { request: { id: Number(request.id), status: 'CANCELLED', workflow_stage: 'CANCELLED' } } });
+      return res.json({ success: true, data: { request: { id: Number(request.id), status: 'Cancelled', workflow_stage: 'CANCELLED', cancelledAt: request.cancelled_at } } });
     }
-    const cancellableStages = ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION'];
-    if (!cancellableStages.includes(String(request.workflow_stage).toUpperCase()) || request.payment_verified) {
+    if (['COMPLETED', 'RELEASED'].includes(String(request.workflow_stage).toUpperCase())) {
       await connection.rollback();
       return res.status(409).json({ success: false, error: {
-        code: 'REQUEST_NOT_CANCELLABLE', message: 'A request can only be cancelled before payment verification and processing start.',
+        code: 'REQUEST_NOT_CANCELLABLE', message: 'A completed or released request can no longer be cancelled.',
       } });
     }
+    const cancelledAt = new Date();
     await connection.execute(
-      `UPDATE document_requests SET workflow_stage = 'CANCELLED' WHERE id = ? AND student_user_id = ?`,
-      [request.id, req.user.id],
+      `UPDATE document_requests SET workflow_stage = 'CANCELLED', cancelled_at = ? WHERE id = ? AND student_user_id = ?`,
+      [cancelledAt, request.id, req.user.id],
     );
     await writeAuditLog({ actor: req.user, action: 'DOCUMENT_REQUEST_CANCELLED', targetType: 'document_request',
       targetId: request.id, details: { trackingCode: request.tracking_code } }, connection);
     await connection.commit();
-    return res.json({ success: true, data: { request: { id: Number(request.id), status: 'CANCELLED', workflow_stage: 'CANCELLED' } } });
+    return res.json({ success: true, data: { request: { id: Number(request.id), status: 'Cancelled', workflow_stage: 'CANCELLED', cancelledAt: cancelledAt.toISOString() } } });
   } catch (error) {
     await connection.rollback();
     throw error;

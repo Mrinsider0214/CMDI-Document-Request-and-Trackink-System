@@ -53,6 +53,7 @@ const clearanceStudentFlags = {
 
 async function evaluateStudentClearance(request, documentRecord) {
   if (!request?.id || !documentRecord) return null;
+  if ([request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(/[\s/-]+/g, '_')))) return null;
   const key = String(request.id);
   if (clearanceEvaluationsInFlight.has(key)) return clearanceEvaluationsInFlight.get(key);
   const user = getSessionUser() || {};
@@ -69,6 +70,8 @@ async function evaluateStudentClearance(request, documentRecord) {
       const result = await evaluateAllClearances({
         ...flags,
         request_id: request.id,
+        status: request.status,
+        workflow_stage: request.workflow_stage,
         student_id: studentData.school_or_emp_id || studentData.student_id || user.schoolOrEmpId || request.school_or_emp_id || request.student_id || request.student_user_id || user.id,
         document_type: documentType,
         checklists: studentData.checklists || {},
@@ -97,8 +100,8 @@ async function evaluateStudentClearance(request, documentRecord) {
 
 function activeStudentRequest() {
   return (snapshot?.requests || []).find((request) => {
-    const status = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-    return Boolean(request.document_id) && !['RELEASED', 'CANCELLED', 'CANCELED'].includes(status);
+    const states = [request.status, request.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(/[\s/-]+/g, '_'));
+    return Boolean(request.document_id) && !states.some((status) => ['RELEASED', 'COMPLETED', 'CANCELLED', 'CANCELED'].includes(status));
   }) || null;
 }
 
@@ -182,7 +185,7 @@ function wireTabs() {
     apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' })
       .then(async (result) => {
         const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId));
-        if (request) Object.assign(request, result.request || result.data?.request || {}, { status: 'CANCELLED', workflow_stage: 'CANCELLED' });
+        if (request) Object.assign(request, result.request || result.data?.request || {}, { status: 'Cancelled', workflow_stage: 'CANCELLED' });
         if (snapshot) {
           snapshot.kpis.activeRequests = Math.max(0, Number(snapshot.kpis?.activeRequests || 0) - 1);
           applySnapshot(snapshot);

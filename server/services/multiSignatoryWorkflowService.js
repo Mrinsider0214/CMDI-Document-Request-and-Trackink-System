@@ -6,6 +6,7 @@ const {
   listActiveHeldSignatoryRequests,
   listActiveSignatoryRequests,
   getLatestSignatoryDecision,
+  isRequestCancelled,
 } = require("./clearanceDecisionRepo");
 
 const FULL_CLEARANCE_CHAIN = Object.freeze([
@@ -29,6 +30,9 @@ function normalizeRole(signatoryRole) {
 
 async function runSingleSignatoryStep(signatoryRole, requestRecord) {
   const role = normalizeRole(signatoryRole);
+  const requestStates = [requestRecord.status, requestRecord.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(' ', '_'));
+  if (requestStates.some((value) => ['CANCELLED', 'CANCELED'].includes(value))
+      || await isRequestCancelled(requestRecord.request_id)) return { cancelled: true };
   const studentRecord = await getSignatoryStudentRecord({ role, student_id: requestRecord.student_id })
     || requestRecord.signatory_student_records?.[role]
     || null;
@@ -38,9 +42,12 @@ async function runSingleSignatoryStep(signatoryRole, requestRecord) {
     student_record: studentRecord,
     ...(checklist ? { checklist } : {}),
   };
-  if (role === "GUIDANCE") return runGuidanceStep(evaluationRecord);
+  const stillActive = async () => !requestStates.some((value) => ['CANCELLED', 'CANCELED'].includes(value))
+    && !(await isRequestCancelled(requestRecord.request_id));
+  if (role === "GUIDANCE") return runGuidanceStep(evaluationRecord, { shouldPersist: stillActive });
   if (!SUPPORTED_ROLES.includes(role)) throw new TypeError(`Unsupported signatory role: ${signatoryRole}`);
   const evaluation = await evaluateSignatoryClearance(role, evaluationRecord);
+  if (!(await stillActive())) return { cancelled: true };
   const storage = await saveClearanceDecision(evaluation);
   return { evaluation, routing: mapDecisionToWorkflow(evaluation), storage };
 }
@@ -52,14 +59,25 @@ async function runFullClearancePipeline(requestRecord) {
   const steps = [];
   let allUpstreamApproved = true;
 
+  const cancelled = async () => {
+    const values = [requestRecord.status, requestRecord.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(' ', '_'));
+    return values.some((value) => ['CANCELLED', 'CANCELED'].includes(value)) || await isRequestCancelled(requestRecord.request_id);
+  };
+
+  if (await cancelled()) return { request_id: requestRecord.request_id, document_type: documentType, cancelled: true, steps: [] };
+
   for (const signatoryRole of requiredSignatories) {
+    if (await cancelled()) return { request_id: requestRecord.request_id, document_type: documentType, cancelled: true, steps };
     const stepRecord = signatoryRole === "REGISTRAR"
       ? { ...requestRecord, upstream_clearances_approved: allUpstreamApproved }
       : requestRecord;
     const result = await runSingleSignatoryStep(signatoryRole, stepRecord);
+    if (result.cancelled) return { request_id: requestRecord.request_id, document_type: documentType, cancelled: true, steps };
     steps.push({ signatory_role: signatoryRole, ...result });
     if (result.evaluation.decision !== "APPROVED" && signatoryRole !== "REGISTRAR") allUpstreamApproved = false;
   }
+
+  if (await cancelled()) return { request_id: requestRecord.request_id, document_type: documentType, cancelled: true, steps };
 
   const firstBlockedStep = steps.find((step) => step.evaluation.decision !== "APPROVED");
   const routingStep = firstBlockedStep || steps.at(-1);
@@ -81,6 +99,7 @@ async function reevaluateActiveHeldRequests(signatoryRole, studentId) {
   const results = [];
   for (const request of requests) {
     const result = await runSingleSignatoryStep(role, request);
+    if (result.cancelled) continue;
     const required = getRequiredSignatories(request.document_type);
     const decisions = await Promise.all(required.map(async (requiredRole) => requiredRole === role
       ? result.evaluation
@@ -100,6 +119,7 @@ async function reevaluateAllActiveRequestsForStudent(studentId, { studentNotFoun
   for (const role of FULL_CLEARANCE_CHAIN) {
     const requests = await listActiveSignatoryRequests(role, studentId);
     for (const request of requests) {
+      if (await isRequestCancelled(request.request_id)) continue;
       if (studentNotFound) {
         const evaluation = {
           request_id: request.request_id,
@@ -117,6 +137,7 @@ async function reevaluateAllActiveRequestsForStudent(studentId, { studentNotFoun
         continue;
       }
       const result = await runSingleSignatoryStep(role, request);
+      if (result.cancelled) continue;
       results.push({ request_id: request.request_id, signatory_role: role, evaluation: result.evaluation });
     }
   }

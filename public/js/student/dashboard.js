@@ -34,7 +34,7 @@ function money(value) {
 
 function statusClass(request) {
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-  if (['CANCELLED', 'CANCELED'].includes(stage)) return 'status-cancelled';
+  if ([request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_')))) return 'status-cancelled';
   if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage)) return 'status-ready';
   if (stage === 'RELEASED') return 'status-ready';
   if (request.clearance_hold) return 'status-hold';
@@ -44,8 +44,8 @@ function statusClass(request) {
 
 function studentStageLabel(request) {
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-  if (['CANCELLED', 'CANCELED'].includes(stage)) return 'Cancelled';
-  if (stage === 'RELEASED') return 'Released';
+  if ([request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_')))) return 'Cancelled';
+  if ([request.status, request.workflow_stage].some((value) => ['RELEASED', 'COMPLETED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_')))) return String(request.status || request.workflow_stage);
   if (['READY_FOR_PICKUP', 'READY_FOR_CLAIM', 'READY_FOR_CLAIM'].includes(stage)) return 'Ready for Pickup';
   if (request.clearance_hold || ['HOLD', 'ON_HOLD'].includes(stage)) return 'Clearance on Hold';
   if (['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage)) {
@@ -61,9 +61,9 @@ function studentStageLabel(request) {
 }
 
 function canCancelRequest(request) {
-  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
-  return ['SUBMITTED', 'CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE', 'PAYMENT_VERIFICATION'].includes(stage)
-    && !request.payment_verified && !request.released_at;
+  const states = [request.status, request.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(/[\s/-]+/g, '_'));
+  return !states.some((state) => ['COMPLETED', 'RELEASED', 'CANCELLED', 'CANCELED'].includes(state))
+    && !request.released_at && !request.completed_at;
 }
 
 function renderStepper(currentStage) {
@@ -190,7 +190,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
       const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
       const ready = ['READY_FOR_PICKUP', 'READY_FOR_CLAIM'].includes(stage);
       const status = studentStageLabel(request);
-      const cancelled = ['CANCELLED', 'CANCELED'].includes(stage);
+      const cancelled = [request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_')));
       const released = stage === 'RELEASED' || Boolean(request.released_at);
       const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">Present this pass and a valid ID at the Registrar’s Claims &amp; Release Counter.</p></div></section>' : '';
       return '<article class="request-card">' +

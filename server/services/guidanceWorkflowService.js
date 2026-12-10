@@ -1,7 +1,7 @@
 // server/services/guidanceWorkflowService.js
 const { evaluateGuidanceClearance } = require("../agents/guidanceClearanceAgent");
 const { applyChecklistEvidence } = require("../agents/signatoryClearanceAgents");
-const { saveClearanceDecision, getSignatoryStudentRecord } = require("./clearanceDecisionRepo");
+const { saveClearanceDecision, getSignatoryStudentRecord, isRequestCancelled } = require("./clearanceDecisionRepo");
 
 function mapDecisionToWorkflow(decisionResult) {
   switch (decisionResult.decision) {
@@ -32,7 +32,11 @@ function mapDecisionToWorkflow(decisionResult) {
   }
 }
 
-async function runGuidanceStep(requestRecord) {
+async function runGuidanceStep(requestRecord, { shouldPersist = async () => true } = {}) {
+  const requestStates = [requestRecord.status, requestRecord.workflow_stage].map((value) => String(value || '').trim().toUpperCase().replaceAll(' ', '_'));
+  const cancelled = async () => requestStates.some((value) => ['CANCELLED', 'CANCELED'].includes(value))
+    || await isRequestCancelled(requestRecord.request_id);
+  if (await cancelled()) return { cancelled: true };
   const studentRecord = requestRecord.student_record
     || await getSignatoryStudentRecord({ role: 'GUIDANCE', student_id: requestRecord.student_id });
   const evaluation = applyChecklistEvidence(
@@ -42,8 +46,10 @@ async function runGuidanceStep(requestRecord) {
     'GUIDANCE',
     requestRecord.student_id,
   );
-  const storage = await saveClearanceDecision(evaluation);
   const routing = mapDecisionToWorkflow(evaluation);
+
+  if (!(await shouldPersist()) || await cancelled()) return { evaluation, routing, storage: { persisted: false, source: 'cancelled_request' }, cancelled: true };
+  const storage = await saveClearanceDecision(evaluation);
 
   return {
     evaluation,

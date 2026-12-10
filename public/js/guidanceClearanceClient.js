@@ -1,5 +1,6 @@
 // guidanceClearanceClient.js
 import { apiRequest } from './admin/api.js';
+import { isLocalRequestCancelled } from './local-demo-store.js';
 
 const API_BASE = "/api/clearance/guidance";
 const CLEARANCE_API_BASE = "/api/clearance";
@@ -42,6 +43,9 @@ function responseMessage(result, fallback) {
 }
 
 export async function evaluateAllClearances(requestRecord) {
+  if (requestRecord?.request_id && await isLocalRequestCancelled(requestRecord.request_id)) {
+    return { request_id: requestRecord.request_id, cancelled: true, steps: [] };
+  }
   const result = await postJson(`${CLEARANCE_API_BASE}/evaluate-all`, requestRecord, "Clearance evaluation");
   if (requestRecord?.request_id) writeCache(requestRecord.request_id, result);
   return result;
