@@ -57,6 +57,10 @@ router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), 
   let merged = false;
   try {
     await connection.beginTransaction();
+    await connection.execute(
+      'DELETE FROM student_master_tombstones WHERE UPPER(TRIM(student_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(institutional_email)) = LOWER(TRIM(?))',
+      [student.student_id, student.institutional_email],
+    );
     const [masterMatches] = await connection.execute(
       `SELECT sm.*,
               (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
@@ -132,6 +136,10 @@ const updateStudentMasterRecord = asyncRoute(async (req, res) => {
       [next.student_id, next.institutional_email, prior.user_id],
     );
     if (matches.length) { const error = new Error('Student ID or institutional email is already assigned to another student account.'); error.status = 409; error.code = 'STUDENT_IDENTITY_CONFLICT'; throw error; }
+    await connection.execute(
+      'DELETE FROM student_master_tombstones WHERE UPPER(TRIM(student_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(institutional_email)) = LOWER(TRIM(?))',
+      [next.student_id, next.institutional_email],
+    );
     const [linked] = await connection.execute(
       `SELECT id FROM users WHERE portal_type = 'student' AND (id = ? OR UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?))) LIMIT 1 FOR UPDATE`,
       [prior.user_id || 0, prior.student_id],
@@ -172,26 +180,38 @@ router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADM
     const numericSelector = /^\d+$/.test(selector) ? Number(selector) : 0;
     const [rows] = await connection.execute(
       `SELECT * FROM student_master_records
-        WHERE is_active = 1 AND (id = ? OR UPPER(TRIM(student_id)) = UPPER(TRIM(?)))
+        WHERE is_active = 1 AND (id = ? OR UPPER(TRIM(student_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(institutional_email)) = LOWER(TRIM(?)))
         ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE`,
-      [numericSelector, selector, numericSelector],
+      [numericSelector, selector, selector, numericSelector],
     );
     student = rows[0];
     if (!student) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
-    if (!student.user_id) {
-      const [linkedUsers] = await connection.execute(
-        'SELECT id FROM users WHERE portal_type = \'student\' AND UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?)) LIMIT 1 FOR UPDATE',
-        [student.student_id],
-      );
-      student.user_id = linkedUsers[0]?.id || null;
+    await connection.execute(
+      'INSERT INTO student_master_tombstones (student_id, institutional_email, deleted_by_user_id) VALUES (?, ?, ?)',
+      [student.student_id, student.institutional_email, req.user.id],
+    );
+    const [linkedUsers] = await connection.execute(
+      `SELECT id FROM users WHERE portal_type = 'student'
+        AND (id = ? OR UPPER(TRIM(school_or_emp_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(email)) = LOWER(TRIM(?))) FOR UPDATE`,
+      [student.user_id || 0, student.student_id, student.institutional_email],
+    );
+    const userIds = [...new Set(linkedUsers.map((user) => user.id))];
+    student.user_id = userIds[0] || null;
+    if (userIds.length) {
+      const placeholders = userIds.map(() => '?').join(',');
+      await connection.execute(`DELETE FROM clearance_records WHERE student_user_id IN (${placeholders})`, userIds);
+      await connection.execute(`DELETE FROM document_requests WHERE student_user_id IN (${placeholders})`, userIds);
     }
-    if (student.user_id) {
-      await connection.execute('UPDATE users SET is_active = 0 WHERE id = ? AND portal_type = \'student\'', [student.user_id]);
-      await connection.execute('DELETE FROM clearance_records WHERE student_user_id = ?', [student.user_id]);
-    }
-    await connection.execute('DELETE FROM student_master_records WHERE id = ?', [student.id]);
+    await connection.execute(
+      'DELETE FROM student_master_records WHERE UPPER(TRIM(student_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(institutional_email)) = LOWER(TRIM(?))',
+      [student.student_id, student.institutional_email],
+    );
     await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_DELETED', targetType: 'student_master_record', targetId: student.id,
       details: { studentId: student.student_id, linkedUserId: student.user_id } }, connection);
+    if (userIds.length) {
+      const placeholders = userIds.map(() => '?').join(',');
+      await connection.execute(`DELETE FROM users WHERE id IN (${placeholders}) AND portal_type = 'student'`, userIds);
+    }
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }
   finally { connection.release(); }

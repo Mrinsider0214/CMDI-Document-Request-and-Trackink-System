@@ -168,7 +168,10 @@ async function getActiveCmdiStudents() {
     return (state.students || []).filter((student) => {
       const user = users.find((item) => String(item.id) === String(student.user_id)
         || String(item.school_or_emp_id || '').trim().toUpperCase() === String(student.student_id || '').trim().toUpperCase());
-      return student.is_active !== false && (!user || (user.is_active !== false && user.student_master_deleted !== true));
+      const tombstoned = (state.student_master_tombstones || []).some((item) =>
+        (item.student_id && String(item.student_id).trim().toUpperCase() === String(student.student_id || '').trim().toUpperCase())
+        || (item.email && String(item.email).trim().toLowerCase() === String(student.institutional_email || '').trim().toLowerCase()));
+      return !tombstoned && student.is_active !== false && (!user || (user.is_active !== false && user.student_master_deleted !== true));
     });
   } catch { return []; }
 }
@@ -263,27 +266,48 @@ async function updateStudentSignatoryIdentity({ old_student_id, student_id, stud
 }
 
 async function deleteStudentSignatoryRecords(studentId, email = '') {
-  const ids = [...new Set([String(studentId || '').trim()].filter(Boolean))];
+  const studentKey = String(studentId || '').trim();
+  const emailKey = String(email || '').trim().toLowerCase();
+  const ids = [...new Set([studentKey].filter(Boolean))];
   const requestIds = new Set();
   if (supabase) {
     const { data: storeData } = await supabase.from('cmdi_store').select('payload').eq('store_key', 'main_db').maybeSingle();
     const state = storeData?.payload || {};
-    const userIds = new Set((state.users || []).filter((user) => ids.some((id) => String(user.school_or_emp_id || '').trim().toUpperCase() === id.toUpperCase())).map((user) => String(user.id)));
+    const userIds = new Set((state.users || []).filter((user) =>
+      (studentKey && String(user.school_or_emp_id || '').trim().toUpperCase() === studentKey.toUpperCase())
+      || (emailKey && String(user.email || '').trim().toLowerCase() === emailKey)).map((user) => String(user.id)));
     for (const request of state.requests || []) {
-      if (userIds.has(String(request.student_user_id)) || ids.some((id) => [request.student_id, request.school_or_emp_id].some((value) => String(value || '').trim().toUpperCase() === id.toUpperCase()))) requestIds.add(String(request.id));
+      if (userIds.has(String(request.student_user_id))
+        || (studentKey && [request.student_id, request.school_or_emp_id].some((value) => String(value || '').trim().toUpperCase() === studentKey.toUpperCase()))
+        || (emailKey && [request.email, request.institutional_email].some((value) => String(value || '').trim().toLowerCase() === emailKey))) requestIds.add(String(request.id));
     }
-    for (const table of ['signatory_student_records', 'signatory_checklists']) {
-      const { error } = await supabase.from(table).delete().in('student_id', ids);
+    for (const [table, columns] of [
+      ['signatory_student_records', ['student_id', 'institutional_email']],
+      ['signatory_checklists', ['student_id', 'email']],
+      ['student_requirement_checks', ['student_id']],
+    ]) {
+      for (const column of columns) {
+        const values = column === 'student_id' ? ids : (emailKey ? [emailKey] : []);
+        if (!values.length) continue;
+        const { error } = await supabase.from(table).delete().in(column, values);
+        if (error && !['PGRST204', 'PGRST205', '42P01', '42703'].includes(error.code)) throw error;
+      }
+    }
+    if (requestIds.size) {
+      const { error } = await supabase.from('student_requirement_checks').delete().in('request_id', [...requestIds]);
       if (error && !['PGRST204', 'PGRST205', '42P01', '42703'].includes(error.code)) throw error;
     }
-    const { error } = await supabase.from('clearance_decisions').delete().in('student_id', ids);
+    const { error } = await supabase.from('clearance_decisions').delete().in('student_id', [...ids, ...(emailKey ? [emailKey] : [])]);
     if (error && !['PGRST204', 'PGRST205', '42P01', '42703'].includes(error.code)) throw error;
   }
-  for (const [key] of memoryStudentRecords) {
-    if (ids.some((id) => key.endsWith(`:${id.trim().toUpperCase()}`))) memoryStudentRecords.delete(key);
+  for (const [key, row] of memoryStudentRecords) {
+    if (ids.some((id) => key.endsWith(`:${id.trim().toUpperCase()}`))
+      || (emailKey && String(row.institutional_email || '').trim().toLowerCase() === emailKey)) memoryStudentRecords.delete(key);
   }
-  for (const key of memoryRequirementChecks.keys()) {
-    if ([...requestIds].some((requestId) => key.startsWith(`${requestId}:`))) memoryRequirementChecks.delete(key);
+  for (const [key, row] of memoryRequirementChecks) {
+    if ([...requestIds].some((requestId) => key.startsWith(`${requestId}:`))
+      || (studentKey && String(row.student_id || '').trim().toUpperCase() === studentKey.toUpperCase())
+      || (emailKey && String(row.institutional_email || row.email || '').trim().toLowerCase() === emailKey)) memoryRequirementChecks.delete(key);
   }
 }
 
@@ -295,9 +319,14 @@ async function syncCmdiStudentIdentity({ old_student_id, old_email, student_id, 
   const state = data.payload;
   const norm = (value) => String(value || '').trim().toLowerCase();
   const idKey = norm(old_student_id || student_id).toUpperCase();
+  const emailKey = norm(old_email || institutional_email);
+  state.student_master_tombstones ||= [];
+  if (!deleted) state.student_master_tombstones = state.student_master_tombstones.filter((item) =>
+    norm(item.student_id).toUpperCase() !== idKey && norm(item.email) !== norm(institutional_email));
   const user = (state.users || []).find((item) =>
     (old_student_id && norm(item.school_or_emp_id).toUpperCase() === norm(old_student_id).toUpperCase())
-    || (student_id && norm(item.school_or_emp_id).toUpperCase() === norm(student_id).toUpperCase()));
+    || (student_id && norm(item.school_or_emp_id).toUpperCase() === norm(student_id).toUpperCase())
+    || (deleted && emailKey && norm(item.email) === emailKey));
   if (user) {
     if (deleted) { user.student_master_deleted = true; user.is_active = false; }
     else {
@@ -321,19 +350,40 @@ async function syncCmdiStudentIdentity({ old_student_id, old_email, student_id, 
   if (deleted) {
     const requestIds = new Set((state.requests || []).filter((request) =>
       (user && String(request.student_user_id) === String(user.id))
-      || norm(request.student_id || request.school_or_emp_id).toUpperCase() === idKey).map((request) => String(request.id)));
-    state.students = (state.students || []).filter((student) => norm(student.student_id || student.school_or_emp_id).toUpperCase() !== idKey
+      || (idKey && norm(request.student_id || request.school_or_emp_id).toUpperCase() === idKey)
+      || (emailKey && norm(request.email || request.institutional_email) === emailKey)).map((request) => String(request.id)));
+    const userIds = new Set((state.users || []).filter((item) => (idKey && norm(item.school_or_emp_id).toUpperCase() === idKey)
+      || (emailKey && norm(item.email) === emailKey)).map((item) => String(item.id)));
+    if (user) userIds.add(String(user.id));
+    state.student_master_tombstones ||= [];
+    if (!state.student_master_tombstones.some((item) => norm(item.student_id).toUpperCase() === idKey && norm(item.email) === emailKey)) {
+      state.student_master_tombstones.push({ student_id: old_student_id || student_id || '', email: emailKey, deleted_at: new Date().toISOString() });
+    }
+    state.users = (state.users || []).filter((item) => !userIds.has(String(item.id)));
+    state.requests = (state.requests || []).filter((request) => !requestIds.has(String(request.id)));
+    state.students = (state.students || []).filter((student) => (!idKey || norm(student.student_id || student.school_or_emp_id).toUpperCase() !== idKey)
+      && (!emailKey || norm(student.institutional_email || student.email) !== emailKey)
       && !(user && String(student.user_id) === String(user.id)));
-    state.signatory_student_records = (state.signatory_student_records || []).filter((row) => norm(row.student_id).toUpperCase() !== idKey);
-    state.student_requirement_checks = (state.student_requirement_checks || []).filter((row) => norm(row.student_id).toUpperCase() !== idKey && !requestIds.has(String(row.request_id)));
-    state.clearances = (state.clearances || []).filter((row) => !(user && String(row.student_user_id) === String(user.id)) && !requestIds.has(String(row.request_id)));
+    state.signatory_student_records = (state.signatory_student_records || []).filter((row) => (!idKey || norm(row.student_id).toUpperCase() !== idKey) && (!emailKey || norm(row.institutional_email) !== emailKey));
+    state.student_requirement_checks = (state.student_requirement_checks || []).filter((row) => (!idKey || norm(row.student_id).toUpperCase() !== idKey)
+      && (!emailKey || norm(row.institutional_email || row.email) !== emailKey) && !requestIds.has(String(row.request_id)));
+    state.clearances = (state.clearances || []).filter((row) => !userIds.has(String(row.student_user_id)) && !requestIds.has(String(row.request_id)));
+    for (const key of ['payments', 'notifications']) {
+      if (!Array.isArray(state[key])) continue;
+      state[key] = state[key].filter((row) => !userIds.has(String(row.user_id || row.student_user_id))
+        && !requestIds.has(String(row.request_id))
+        && (!idKey || norm(row.student_id || row.school_or_emp_id).toUpperCase() !== idKey)
+        && (!emailKey || norm(row.email || row.institutional_email) !== emailKey));
+    }
     for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
       const store = state[key];
-      if (Array.isArray(store)) state[key] = store.filter((row) => norm(row.student_id || row.school_or_emp_id).toUpperCase() !== idKey);
+      if (Array.isArray(store)) state[key] = store.filter((row) => (!idKey || norm(row.student_id || row.school_or_emp_id).toUpperCase() !== idKey)
+        && (!emailKey || norm(row.email || row.institutional_email) !== emailKey));
       else if (store && typeof store === 'object') {
         for (const [storeKey, value] of Object.entries(store)) {
-          if (norm(storeKey).toUpperCase() === idKey || requestIds.has(String(storeKey))
-              || (value && typeof value === 'object' && norm(value.student_id || value.school_or_emp_id).toUpperCase() === idKey)) delete store[storeKey];
+          if ((idKey && norm(storeKey).toUpperCase() === idKey) || (emailKey && norm(storeKey) === emailKey) || requestIds.has(String(storeKey))
+              || (value && typeof value === 'object' && ((idKey && norm(value.student_id || value.school_or_emp_id).toUpperCase() === idKey)
+                || (emailKey && norm(value.email || value.institutional_email) === emailKey)))) delete store[storeKey];
         }
       }
     }
@@ -358,11 +408,17 @@ async function reconcileMikaellaCmdiStore() {
     if (data?.payload) {
       const state = data.payload;
       const normId = (value) => String(value || '').trim().toUpperCase();
+      const normEmail = (value) => String(value || '').trim().toLowerCase();
+      const mikaellaDeleted = (state.student_master_tombstones || []).some((item) =>
+        (item.student_id && normId(item.student_id) === student.student_id)
+        || (item.email && normEmail(item.email) === student.institutional_email));
       const orphanUsers = (state.users || []).filter((user) => normId(user.school_or_emp_id || user.student_id) === orphanId);
-      const userIds = new Set(orphanUsers.map((user) => String(user.id)));
+      const deletedMikaellaUsers = mikaellaDeleted ? (state.users || []).filter((user) =>
+        normId(user.school_or_emp_id || user.student_id) === student.student_id || normEmail(user.email) === student.institutional_email) : [];
+      const userIds = new Set([...orphanUsers, ...deletedMikaellaUsers].map((user) => String(user.id)));
       let canonicalUser = (state.users || []).find((user) => normId(user.school_or_emp_id || user.student_id) === student.student_id);
       for (const user of orphanUsers) {
-        if (!canonicalUser && String(user.email || '').trim().toLowerCase() === student.institutional_email) {
+        if (!mikaellaDeleted && !canonicalUser && normEmail(user.email) === student.institutional_email) {
           Object.assign(user, { full_name: student.student_name, school_or_emp_id: student.student_id, student_id: student.student_id,
             email: student.institutional_email, program_level: student.program_level, strand_or_course: student.program,
             is_active: true, student_master_deleted: false });
@@ -373,30 +429,50 @@ async function reconcileMikaellaCmdiStore() {
         }
       }
       const orphanRequests = new Set((state.requests || []).filter((request) => userIds.has(String(request.student_user_id))
-        || normId(request.student_id || request.school_or_emp_id) === orphanId).map((request) => String(request.id)));
+        || normId(request.student_id || request.school_or_emp_id) === orphanId
+        || (mikaellaDeleted && (normId(request.student_id || request.school_or_emp_id) === student.student_id
+          || normEmail(request.email || request.institutional_email) === student.institutional_email))).map((request) => String(request.id)));
       state.requests = (state.requests || []).filter((request) => !orphanRequests.has(String(request.id)));
+      state.users = (state.users || []).filter((user) => normId(user.school_or_emp_id || user.student_id) !== orphanId
+        && !(mikaellaDeleted && (normId(user.school_or_emp_id || user.student_id) === student.student_id || normEmail(user.email) === student.institutional_email)));
       state.students ||= [];
-      state.students = state.students.filter((row) => normId(row.student_id || row.school_or_emp_id) !== orphanId);
+      state.students = state.students.filter((row) => normId(row.student_id || row.school_or_emp_id) !== orphanId
+        && !(mikaellaDeleted && (normId(row.student_id || row.school_or_emp_id) === student.student_id || normEmail(row.institutional_email || row.email) === student.institutional_email)));
       const matches = state.students.filter((row) => normId(row.student_id || row.school_or_emp_id) === student.student_id);
       const master = matches.find((row) => canonicalUser && String(row.user_id) === String(canonicalUser.id)) || matches[0];
       state.students = state.students.filter((row) => normId(row.student_id || row.school_or_emp_id) !== student.student_id || row === master);
-      if (master) Object.assign(master, { ...student, user_id: canonicalUser?.id || master.user_id || null });
-      else state.students.push({ id: Number(state.counters?.studentMaster || 1), ...student, user_id: canonicalUser?.id || null, created_at: new Date().toISOString() });
-      state.signatory_student_records = (state.signatory_student_records || []).filter((row) => normId(row.student_id) !== orphanId);
-      state.student_requirement_checks = (state.student_requirement_checks || []).filter((row) => normId(row.student_id) !== orphanId && !orphanRequests.has(String(row.request_id)));
+      if (!mikaellaDeleted) {
+        if (master) Object.assign(master, { ...student, user_id: canonicalUser?.id || master.user_id || null });
+        else state.students.push({ id: Number(state.counters?.studentMaster || 1), ...student, user_id: canonicalUser?.id || null, created_at: new Date().toISOString() });
+      }
+      state.signatory_student_records = (state.signatory_student_records || []).filter((row) => normId(row.student_id) !== orphanId
+        && !(mikaellaDeleted && (normId(row.student_id) === student.student_id || normEmail(row.institutional_email) === student.institutional_email)));
+      state.student_requirement_checks = (state.student_requirement_checks || []).filter((row) => normId(row.student_id) !== orphanId
+        && !(mikaellaDeleted && (normId(row.student_id) === student.student_id || normEmail(row.email || row.institutional_email) === student.institutional_email))
+        && !orphanRequests.has(String(row.request_id)));
       state.clearances = (state.clearances || []).filter((row) => !userIds.has(String(row.student_user_id)) && !orphanRequests.has(String(row.request_id)));
       for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
         const store = state[key];
-        if (Array.isArray(store)) state[key] = store.filter((row) => normId(row.student_id || row.school_or_emp_id) !== orphanId);
+        if (Array.isArray(store)) state[key] = store.filter((row) => normId(row.student_id || row.school_or_emp_id) !== orphanId
+          && !(mikaellaDeleted && (normId(row.student_id || row.school_or_emp_id) === student.student_id
+            || normEmail(row.email || row.institutional_email) === student.institutional_email)));
         else if (store && typeof store === 'object') for (const [storeKey, value] of Object.entries(store)) {
-          if (normId(storeKey) === orphanId || orphanRequests.has(String(storeKey))
-            || (value && typeof value === 'object' && normId(value.student_id || value.school_or_emp_id) === orphanId)) delete store[storeKey];
+          if (normId(storeKey) === orphanId || (mikaellaDeleted && (normId(storeKey) === student.student_id || normEmail(storeKey) === student.institutional_email))
+            || orphanRequests.has(String(storeKey)) || (value && typeof value === 'object'
+              && (normId(value.student_id || value.school_or_emp_id) === orphanId
+                || (mikaellaDeleted && (normId(value.student_id || value.school_or_emp_id) === student.student_id
+                  || normEmail(value.email || value.institutional_email) === student.institutional_email))))) delete store[storeKey];
         }
       }
       state.counters ||= {};
       state.counters.studentMaster = Math.max(Number(state.counters.studentMaster || 1), ...state.students.map((row) => Number(row.id || 0) + 1));
       const { error: saveError } = await supabase.from('cmdi_store').upsert({ store_key: 'main_db', payload: state }, { onConflict: 'store_key' });
       if (saveError) throw saveError;
+      if (mikaellaDeleted) {
+        await deleteStudentSignatoryRecords(orphanId);
+        await deleteStudentSignatoryRecords(student.student_id, student.institutional_email);
+        return { seeded: false, reason: 'student_identity_tombstoned' };
+      }
     }
     for (const table of ['signatory_student_records', 'signatory_checklists', 'clearance_decisions']) {
       const { error: deleteError } = await supabase.from(table).delete().eq('student_id', orphanId);

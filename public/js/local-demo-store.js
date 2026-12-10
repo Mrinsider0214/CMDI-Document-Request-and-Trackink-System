@@ -7,6 +7,7 @@ let remoteHydrated = false;
 let supabaseConfigErrorLogged = false;
 const STUDENT_CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 const normalizeStudentId = (value) => String(value || '').trim().toUpperCase();
+const normalizeStudentEmail = (value) => String(value || '').trim().toLowerCase();
 const MIKAELLA_STUDENT = Object.freeze({
   full_name: 'Mikaella Atienza', student_id: '01-COLL-24-1232',
   institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS',
@@ -108,7 +109,8 @@ function readStore() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.catalog)) {
-        let migrated = seedMissingDefaultStaff(parsed);
+        let migrated = purgeTombstonedStudents(parsed);
+        migrated = seedMissingDefaultStaff(parsed) || migrated;
         migrated = reconcileStudentMasterRoster(parsed) || migrated;
         migrated = seedTestClearanceProfiles(parsed) || migrated;
         migrated = normalizeProcessingEstimates(parsed) || migrated;
@@ -184,6 +186,7 @@ function seedMissingDefaultStaff(state) {
   let nextUserId = nextAvailableId;
   let added = false;
   for (const student of state.users.filter((item) => item.portal_type === 'student')) {
+    if (isStudentTombstoned(state, student.school_or_emp_id || student.student_id, student.email)) continue;
     if (state.students.some((record) => String(record.user_id) === String(student.id))) continue;
     state.students.push({ id: nextId(state, 'studentMaster'), user_id: student.id, full_name: student.full_name,
       student_id: student.school_or_emp_id, institutional_email: student.email, program_level: student.program_level,
@@ -210,6 +213,112 @@ function seedMissingDefaultStaff(state) {
   return added;
 }
 
+function isStudentTombstoned(state, studentId, email) {
+  const id = normalizeStudentId(studentId);
+  const normalizedEmail = normalizeStudentEmail(email);
+  return (state.student_master_tombstones || []).some((item) =>
+    (id && normalizeStudentId(item.student_id) === id)
+    || (normalizedEmail && normalizeStudentEmail(item.email) === normalizedEmail));
+}
+
+function mergeStudentTombstones(state, tombstones = []) {
+  state.student_master_tombstones ||= [];
+  let changed = false;
+  for (const tombstone of tombstones || []) {
+    const id = normalizeStudentId(tombstone.student_id);
+    const email = normalizeStudentEmail(tombstone.email);
+    if (!id && !email) continue;
+    const exists = state.student_master_tombstones.some((item) => normalizeStudentId(item.student_id) === id
+      && normalizeStudentEmail(item.email) === email);
+    if (!exists) {
+      state.student_master_tombstones.push({ student_id: id, email, deleted_at: tombstone.deleted_at || new Date().toISOString() });
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function clearStudentTombstone(state, studentId, email) {
+  const id = normalizeStudentId(studentId);
+  const normalizedEmail = normalizeStudentEmail(email);
+  const previous = state.student_master_tombstones || [];
+  state.student_master_tombstones = previous.filter((item) =>
+    !(id && normalizeStudentId(item.student_id) === id)
+    && !(normalizedEmail && normalizeStudentEmail(item.email) === normalizedEmail));
+}
+
+function purgeGuidanceLocalCache(studentId, email) {
+  const key = 'cmdi_guidance_clearance_cache';
+  try {
+    const cache = JSON.parse(localStorage.getItem(key) || '{}');
+    let changed = false;
+    for (const [requestId, item] of Object.entries(cache)) {
+      const id = normalizeStudentId(item.student_id || item.studentId || item.evaluation?.student_id);
+      const normalizedEmail = normalizeStudentEmail(item.email || item.evaluation?.email);
+      if ((studentId && id === normalizeStudentId(studentId))
+        || (email && normalizedEmail === normalizeStudentEmail(email))) {
+        delete cache[requestId];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(key, JSON.stringify(cache));
+    return changed;
+  } catch { return false; }
+}
+
+function purgeTombstonedStudents(state) {
+  if (!Array.isArray(state.student_master_tombstones) || !state.student_master_tombstones.length) return false;
+  let changed = false;
+  for (const tombstone of state.student_master_tombstones) {
+    const id = normalizeStudentId(tombstone.student_id);
+    const email = normalizeStudentEmail(tombstone.email);
+    if (purgeGuidanceLocalCache(id, email)) changed = true;
+    const userIds = new Set((state.users || []).filter((item) => item.portal_type === 'student'
+      && ((id && normalizeStudentId(item.school_or_emp_id || item.student_id) === id)
+        || (email && normalizeStudentEmail(item.email) === email))).map((item) => String(item.id)));
+    const requestIds = new Set((state.requests || []).filter((item) =>
+      (item.student_user_id != null && userIds.has(String(item.student_user_id)))
+      || (id && normalizeStudentId(item.student_id || item.school_or_emp_id) === id)
+      || (email && normalizeStudentEmail(item.email || item.institutional_email) === email)).map((item) => String(item.id)));
+    const keepByIdentity = (item) => !((id && normalizeStudentId(item.student_id || item.school_or_emp_id) === id)
+      || (email && normalizeStudentEmail(item.email || item.institutional_email) === email)
+      || (item.student_user_id != null && userIds.has(String(item.student_user_id)))
+      || (item.user_id != null && userIds.has(String(item.user_id)))
+      || (item.request_id != null && requestIds.has(String(item.request_id))));
+    const keepUsers = (state.users || []).filter((item) => !userIds.has(String(item.id)));
+    const keepStudents = (state.students || []).filter((item) =>
+      !((id && normalizeStudentId(item.student_id || item.school_or_emp_id) === id)
+        || (email && normalizeStudentEmail(item.institutional_email || item.email) === email)
+        || (item.user_id != null && userIds.has(String(item.user_id))));
+    const keepRequests = (state.requests || []).filter((item) => !requestIds.has(String(item.id)));
+    if (keepUsers.length !== (state.users || []).length) { state.users = keepUsers; changed = true; }
+    if (keepStudents.length !== (state.students || []).length) { state.students = keepStudents; changed = true; }
+    if (keepRequests.length !== (state.requests || []).length) { state.requests = keepRequests; changed = true; }
+    for (const key of ['signatory_student_records', 'student_requirement_checks', 'clearances', 'payments', 'notifications']) {
+      const rows = (state[key] || []).filter(keepByIdentity);
+      if (rows.length !== (state[key] || []).length) changed = true;
+      state[key] = rows;
+    }
+    for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
+      const store = state[key];
+      if (Array.isArray(store)) {
+        const rows = store.filter(keepByIdentity);
+        if (rows.length !== store.length) changed = true;
+        state[key] = rows;
+      } else if (store && typeof store === 'object') {
+        for (const [storeKey, value] of Object.entries(store)) {
+          if ((id && normalizeStudentId(storeKey) === id) || (email && normalizeStudentEmail(storeKey) === email)
+            || requestIds.has(String(storeKey)) || (value && typeof value === 'object' && !keepByIdentity(value))) {
+            delete store[storeKey];
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return changed;
+}
+
 function reconcileStudentMasterRoster(state) {
   state.users ||= [];
   state.students ||= [];
@@ -219,15 +328,19 @@ function reconcileStudentMasterRoster(state) {
   state.student_requirement_checks ||= [];
   let changed = false;
   const orphanId = normalizeStudentId(ORPHANED_MIKAELLA_ID);
+  const mikaellaDeleted = isStudentTombstoned(state, MIKAELLA_STUDENT.student_id, MIKAELLA_STUDENT.institutional_email);
   const orphanUsers = state.users.filter((user) => user.portal_type === 'student'
     && normalizeStudentId(user.school_or_emp_id || user.student_id) === orphanId);
+  if (orphanUsers.length || state.students.some((student) => normalizeStudentId(student.student_id || student.school_or_emp_id) === orphanId)) {
+    changed = mergeStudentTombstones(state, [{ student_id: orphanId, email: '' }]) || changed;
+  }
   const orphanUserIds = new Set(orphanUsers.map((user) => String(user.id)));
   const orphanRequestIds = new Set(state.requests.filter((request) => orphanUserIds.has(String(request.student_user_id))
     || normalizeStudentId(request.student_id || request.school_or_emp_id) === orphanId).map((request) => String(request.id)));
   let canonicalUser = state.users.find((user) => user.portal_type === 'student'
     && normalizeStudentId(user.school_or_emp_id || user.student_id) === normalizeStudentId(MIKAELLA_STUDENT.student_id));
   for (const user of orphanUsers) {
-    if (user !== canonicalUser && String(user.email || '').trim().toLowerCase() === MIKAELLA_STUDENT.institutional_email) {
+    if (!mikaellaDeleted && user !== canonicalUser && String(user.email || '').trim().toLowerCase() === MIKAELLA_STUDENT.institutional_email) {
       if (canonicalUser) {
         user.is_active = false;
         user.student_master_deleted = true;
@@ -242,6 +355,9 @@ function reconcileStudentMasterRoster(state) {
       changed = true;
     }
   }
+  const usersWithoutOrphan = state.users.filter((user) => normalizeStudentId(user.school_or_emp_id || user.student_id) !== orphanId);
+  if (usersWithoutOrphan.length !== state.users.length) changed = true;
+  state.users = usersWithoutOrphan;
   const removeOrphanRelated = (rows) => (rows || []).filter((row) =>
     normalizeStudentId(row.student_id || row.school_or_emp_id) !== orphanId
     && !orphanUserIds.has(String(row.student_user_id || row.user_id || ''))
@@ -271,6 +387,20 @@ function reconcileStudentMasterRoster(state) {
         }
       }
     }
+  }
+
+  if (mikaellaDeleted) {
+    const idKey = normalizeStudentId(MIKAELLA_STUDENT.student_id);
+    const emailKey = normalizeStudentEmail(MIKAELLA_STUDENT.institutional_email);
+    const beforeStudents = state.students.length;
+    state.students = state.students.filter((student) => normalizeStudentId(student.student_id || student.school_or_emp_id) !== idKey
+      && normalizeStudentEmail(student.institutional_email || student.email) !== emailKey);
+    if (state.students.length !== beforeStudents) changed = true;
+    const beforeRecords = state.signatory_student_records.length;
+    state.signatory_student_records = state.signatory_student_records.filter((item) => normalizeStudentId(item.student_id) !== idKey
+      && normalizeStudentEmail(item.institutional_email) !== emailKey);
+    if (state.signatory_student_records.length !== beforeRecords) changed = true;
+    return changed;
   }
 
   const idKey = normalizeStudentId(MIKAELLA_STUDENT.student_id);
@@ -328,6 +458,7 @@ function seedTestClearanceProfiles(state) {
   ];
   const roles = ['Guidance Counselor', 'Librarian', 'OSAS', 'Research', 'Program Head', 'Cashier / Finance', 'Registrar'];
   for (const profile of profiles) {
+    if (isStudentTombstoned(state, profile.id, profile.email)) continue;
     let student = state.users.find((user) => String(user.email || '').toLowerCase() === profile.email);
     if (student && (student.portal_type !== 'student' || (student.school_or_emp_id && student.school_or_emp_id !== profile.id))) continue;
     if (!student && state.users.some((user) => String(user.school_or_emp_id || '').toLowerCase() === profile.id.toLowerCase())) continue;
@@ -434,18 +565,27 @@ async function fetchRemoteStore() {
   return rows[0].payload;
 }
 
+function cachedStudentTombstones() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    return Array.isArray(cached?.student_master_tombstones) ? cached.student_master_tombstones : [];
+  } catch { return []; }
+}
+
 export async function initializeSharedStore() {
   if (!remoteReady) remoteReady = (async () => {
     try {
       const remote = await fetchRemoteStore();
       if (validSharedState(remote)) {
+        const tombstonesChanged = mergeStudentTombstones(remote, cachedStudentTombstones());
+        const purgedTombstones = purgeTombstonedStudents(remote);
         const addedDefaults = seedMissingDefaultStaff(remote);
         const reconciledRoster = reconcileStudentMasterRoster(remote);
         const addedTestProfiles = seedTestClearanceProfiles(remote);
         const normalizedEstimates = normalizeProcessingEstimates(remote);
         const normalizedTiers = normalizeClearanceTiers(remote);
         localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-        if (addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
+        if (tombstonesChanged || purgedTombstones || addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
         remoteHydrated = true;
         return remote;
       }
@@ -468,13 +608,15 @@ export async function refreshSharedStore() {
   await initializeSharedStore();
   const remote = await fetchRemoteStore();
   if (!validSharedState(remote)) return false;
+  const tombstonesChanged = mergeStudentTombstones(remote, cachedStudentTombstones());
+  const purgedTombstones = purgeTombstonedStudents(remote);
   const addedDefaults = seedMissingDefaultStaff(remote);
   const reconciledRoster = reconcileStudentMasterRoster(remote);
   const addedTestProfiles = seedTestClearanceProfiles(remote);
   const normalizedEstimates = normalizeProcessingEstimates(remote);
   const normalizedTiers = normalizeClearanceTiers(remote);
   localStorage.setItem(STORE_KEY, JSON.stringify(remote));
-  if (addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
+  if (tombstonesChanged || purgedTombstones || addedDefaults || reconciledRoster || addedTestProfiles || normalizedEstimates || normalizedTiers) await writeRemoteNow(remote);
   window.dispatchEvent(new CustomEvent('cmdi:shared-store-refreshed'));
   return true;
 }
@@ -566,6 +708,9 @@ function register(portal, body) {
   let programLevel = null;
   let strandOrCourse = null;
   if (portal === 'student') {
+    if (isStudentTombstoned(state, schoolId, email)) {
+      throw new LocalRuleError('This student identity was deleted by Super Admin. Contact the school to restore your Student Master Record.', 409, 'STUDENT_IDENTITY_DELETED');
+    }
     role = 'STUDENT_ALUMNI';
     programLevel = getField(body, 'program_level');
     strandOrCourse = String(getField(body, 'strand_or_course') || '').trim();
@@ -2042,6 +2187,7 @@ function studentMasterRoute(state, user, path, method, body) {
       && String(item.institutional_email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase())) {
       throw new LocalRuleError('This institutional email belongs to a different student ID.', 409, 'STUDENT_EMAIL_CONFLICT');
     }
+    clearStudentTombstone(state, student.student_id, student.institutional_email);
     const existing = [...matches].sort((a, b) => Number(Boolean(b.user_id)) - Number(Boolean(a.user_id))
       || masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
     const account = state.users.find((item) => item.portal_type === 'student'
@@ -2066,7 +2212,8 @@ function studentMasterRoute(state, user, path, method, body) {
   try {
     const selector = decodeURIComponent(match[1]);
     record = state.students.find((item) => String(item.id) === selector)
-      || state.students.find((item) => normalizeStudentId(item.student_id) === normalizeStudentId(selector));
+      || state.students.find((item) => normalizeStudentId(item.student_id) === normalizeStudentId(selector))
+      || state.students.find((item) => normalizeStudentEmail(item.institutional_email || item.email) === normalizeStudentEmail(selector));
   } catch { record = null; }
   if (!record) throw new LocalRuleError('Student master record was not found.', 404, 'STUDENT_MASTER_NOT_FOUND');
   if (method === 'PATCH' || method === 'PUT') {
@@ -2088,26 +2235,35 @@ function studentMasterRoute(state, user, path, method, body) {
   }
   if (method === 'DELETE') {
     const oldId = record.student_id;
-    const account = state.users.find((item) => String(item.id) === String(record.user_id)
-      || (item.portal_type === 'student' && normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(oldId)));
-    const userId = account?.id;
+    const oldEmail = normalizeStudentEmail(record.institutional_email || record.email);
+    const oldIdKey = normalizeStudentId(oldId);
+    const matchesIdentity = (item) => (oldIdKey && normalizeStudentId(item.student_id || item.school_or_emp_id) === oldIdKey)
+      || (oldEmail && normalizeStudentEmail(item.email || item.institutional_email) === oldEmail);
+    const accounts = state.users.filter((item) => item.portal_type === 'student'
+      && (String(item.id) === String(record.user_id) || matchesIdentity(item)));
+    const userIds = new Set(accounts.map((item) => String(item.id)));
     const requestIds = new Set((state.requests || []).filter((item) =>
-      (userId != null && String(item.student_user_id) === String(userId))
-      || normalizeStudentId(item.student_id || item.school_or_emp_id) === normalizeStudentId(oldId)).map((item) => String(item.id)));
-    if (account) account.is_active = false;
-    state.students = state.students.filter((item) => item.id !== record.id);
-    const matchesStudent = (item) => normalizeStudentId(item.student_id || item.school_or_emp_id) === normalizeStudentId(oldId)
-      || (userId != null && String(item.student_user_id || item.user_id || '') === String(userId))
+      (item.student_user_id != null && userIds.has(String(item.student_user_id))) || matchesIdentity(item)).map((item) => String(item.id)));
+    mergeStudentTombstones(state, [{ student_id: oldId, email: oldEmail, deleted_at: new Date().toISOString() }]);
+    purgeGuidanceLocalCache(oldId, oldEmail);
+    state.users = state.users.filter((item) => !userIds.has(String(item.id)));
+    state.students = state.students.filter((item) => item.id !== record.id && !matchesIdentity(item)
+      && !(item.user_id != null && userIds.has(String(item.user_id))));
+    state.requests = (state.requests || []).filter((item) => !requestIds.has(String(item.id)));
+    const matchesStudent = (item) => matchesIdentity(item)
+      || (item.student_user_id != null && userIds.has(String(item.student_user_id)))
+      || (item.user_id != null && userIds.has(String(item.user_id)))
       || (item.request_id != null && requestIds.has(String(item.request_id)));
-    state.signatory_student_records = (state.signatory_student_records || []).filter((item) => !matchesStudent(item));
-    state.student_requirement_checks = (state.student_requirement_checks || []).filter((item) => !matchesStudent(item));
-    state.clearances = (state.clearances || []).filter((item) => !matchesStudent(item));
+    for (const key of ['signatory_student_records', 'student_requirement_checks', 'clearances', 'payments', 'notifications']) {
+      state[key] = (state[key] || []).filter((item) => !matchesStudent(item));
+    }
     for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
       const store = state[key];
       if (Array.isArray(store)) state[key] = store.filter((item) => !matchesStudent(item));
       else if (store && typeof store === 'object') {
         for (const [storeKey, value] of Object.entries(store)) {
           if (normalizeStudentId(storeKey) === normalizeStudentId(oldId)
+              || (oldEmail && normalizeStudentEmail(storeKey) === oldEmail)
               || requestIds.has(String(storeKey))
               || (value && typeof value === 'object' && matchesStudent(value))) delete store[storeKey];
         }

@@ -21,6 +21,38 @@ async function reconcileMikaellaStudentMasterRecord() {
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
+    const [tombstones] = await connection.execute(
+      'SELECT student_id, institutional_email FROM student_master_tombstones WHERE UPPER(TRIM(student_id)) = ? OR LOWER(TRIM(institutional_email)) = LOWER(?) FOR UPDATE',
+      [MIKAELLA.student_id, MIKAELLA.institutional_email],
+    );
+    if (tombstones.length) {
+      const idKeys = [...new Set([...tombstones.map((row) => String(row.student_id || '').trim().toUpperCase()).filter(Boolean), '01-COLL-24-9999'])];
+      const emailKeys = [...new Set(tombstones.map((row) => String(row.institutional_email || '').trim().toLowerCase()).filter(Boolean))];
+      const clauses = [];
+      const params = [];
+      if (idKeys.length) { clauses.push(`UPPER(TRIM(school_or_emp_id)) IN (${idKeys.map(() => '?').join(',')})`); params.push(...idKeys); }
+      if (emailKeys.length) { clauses.push(`LOWER(TRIM(email)) IN (${emailKeys.map(() => '?').join(',')})`); params.push(...emailKeys); }
+      const [deletedUsers] = await connection.execute(
+        `SELECT id FROM users WHERE portal_type = 'student' AND (${clauses.join(' OR ')}) FOR UPDATE`, params,
+      );
+      const userIds = deletedUsers.map((row) => row.id);
+      if (userIds.length) {
+        const placeholders = userIds.map(() => '?').join(',');
+        await connection.execute(`DELETE FROM clearance_records WHERE student_user_id IN (${placeholders})`, userIds);
+        await connection.execute(`DELETE FROM document_requests WHERE student_user_id IN (${placeholders})`, userIds);
+      }
+      const masterClauses = [];
+      const masterParams = [];
+      if (idKeys.length) { masterClauses.push(`UPPER(TRIM(student_id)) IN (${idKeys.map(() => '?').join(',')})`); masterParams.push(...idKeys); }
+      if (emailKeys.length) { masterClauses.push(`LOWER(TRIM(institutional_email)) IN (${emailKeys.map(() => '?').join(',')})`); masterParams.push(...emailKeys); }
+      await connection.execute(`DELETE FROM student_master_records WHERE ${masterClauses.join(' OR ')}`, masterParams);
+      if (userIds.length) {
+        const placeholders = userIds.map(() => '?').join(',');
+        await connection.execute(`DELETE FROM users WHERE id IN (${placeholders}) AND portal_type = 'student'`, userIds);
+      }
+      await connection.commit();
+      return { seeded: false, reason: 'student_identity_tombstoned' };
+    }
     const [orphanUsers] = await connection.execute(
       "SELECT id, email FROM users WHERE portal_type = 'student' AND UPPER(TRIM(school_or_emp_id)) = '01-COLL-24-9999' FOR UPDATE",
     );

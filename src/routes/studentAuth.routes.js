@@ -53,6 +53,16 @@ router.post('/register', registrationValidators, validateRequest, asyncRoute(asy
   try {
     await connection.beginTransaction();
     const requestedStudentId = req.body.school_or_emp_id.trim();
+    const [deletedIdentities] = await connection.execute(
+      'SELECT id FROM student_master_tombstones WHERE UPPER(TRIM(student_id)) = UPPER(TRIM(?)) OR LOWER(TRIM(institutional_email)) = LOWER(TRIM(?)) LIMIT 1 FOR UPDATE',
+      [requestedStudentId, email],
+    );
+    if (deletedIdentities.length) {
+      const error = new Error('This student identity was deleted by Super Admin. Contact the school to restore your Student Master Record.');
+      error.status = 409;
+      error.code = 'STUDENT_IDENTITY_DELETED';
+      throw error;
+    }
     const [masterMatches] = await connection.execute(
       `SELECT sm.*,
               (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
