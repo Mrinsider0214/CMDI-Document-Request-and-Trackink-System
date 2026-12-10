@@ -2191,11 +2191,7 @@ async function dispatch(portal, path, method, body, token) {
     }
     if (normalizedPath === '/staff/workspace' && method === 'GET') return getStaffWorkspace(state, user);
     if (normalizedPath === '/staff/student-directory' && method === 'GET') {
-      return { students: (state.students || []).filter((student) => {
-        const account = state.users.find((item) => String(item.id) === String(student.user_id)
-          || (item.portal_type === 'student' && normalizeStudentId(item.school_or_emp_id || item.student_id) === normalizeStudentId(student.student_id)));
-        return !account || (account.is_active !== false && account.student_master_deleted !== true);
-      }).map((student) => ({ ...student, id: student.user_id || student.id })) };
+      return { students: (state.students || []).map((student) => ({ ...student, id: student.user_id || student.id })) };
     }
     if (normalizedPath === '/staff/claims/verify' && method === 'POST') return verifyClaim(state, user, body?.code);
     if (normalizedPath === '/staff/claims/release' && method === 'POST') return releaseClaim(state, user, body?.code, body?.claim_mode);

@@ -59,7 +59,18 @@ async function enterWorkspace(user, initialWorkspace) {
     workspace.queues ||= {};
     try { workspace.queues.activeStudents = await getActiveStudentDirectory(); }
     catch { workspace.queues.activeStudents = []; }
-    const activeStudents = workspace.queues.activeStudents;
+    const activeStudentsById = new Map();
+    for (const student of workspace.queues.activeStudents) {
+      const studentId = String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase();
+      if (!studentId) continue;
+      if (!activeStudentsById.has(studentId)) activeStudentsById.set(studentId, { ...student });
+      else {
+        const existing = activeStudentsById.get(studentId);
+        for (const [key, value] of Object.entries(student)) if ((existing[key] == null || existing[key] === '') && value != null && value !== '') existing[key] = value;
+      }
+    }
+    const activeStudents = [...activeStudentsById.values()];
+    workspace.queues.activeStudents = activeStudents;
     for (const key of ['clearance', 'clearanceRecords', 'finalClearanceSignOff', 'academicEndorsement', 'goodMoralProcessing', 'paymentVerification', 'verifiedPayments']) {
       if (Array.isArray(workspace.queues[key])) workspace.queues[key] = filterToActiveStudents(workspace.queues[key], activeStudents);
     }
@@ -89,12 +100,21 @@ async function enterWorkspace(user, initialWorkspace) {
 
 function buildSignatoryViews(host, workspace, role, options = {}) {
   const originalContent = [...host.childNodes];
-  let records = (workspace.queues?.clearanceRecords || workspace.queues?.clearance || []).map((record) => ({
-    ...record,
-    student_id: record.school_or_emp_id || record.student_id || record.student_user_id,
-    student_name: record.full_name || record.student_name,
-    institutional_email: record.email || record.institutional_email,
-  }));
+  const roleCode = role.trim().toUpperCase().replace(/[\s/-]+/g, '_').replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE').replace(/^CASHIER_FINANCE$/, 'CASHIER');
+  const initialDefaults = RECORD_CHECKLIST_DEFAULTS[role] || [];
+  let records = (workspace.queues?.activeStudents || []).map((student) => {
+    const studentId = String(student.student_id || student.school_or_emp_id || '').trim();
+    return {
+      role: roleCode, signatory_role: role,
+      student_id: studentId, school_or_emp_id: studentId,
+      student_name: student.full_name || student.student_name || 'Student',
+      full_name: student.full_name || student.student_name || 'Student',
+      institutional_email: student.institutional_email || student.email || '',
+      email: student.institutional_email || student.email || '',
+      checklist_json: initialDefaults.map(([requirement_key, label], sort_order) => ({ requirement_key, label, is_required: true, sort_order, checked: false })),
+      status: 'PENDING',
+    };
+  }).filter((record) => record.student_id);
   const layout = document.createElement('div');
   layout.className = 'registrar-layout signatory-layout';
   layout.innerHTML = '<aside class="registrar-sidebar signatory-sidebar"><button class="registrar-sidebar-toggle" type="button" data-signatory-toggle aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><span aria-hidden="true">☰</span><span class="sidebar-label">Collapse menu</span></button><nav aria-label="Signatory workspace"><button class="registrar-nav-item is-active" type="button" data-signatory-view="queue" title="Clearance Queue"><span class="registrar-nav-icon" aria-hidden="true">✓</span><span class="sidebar-label">Clearance Queue</span><span class="registrar-count">' + (workspace.queues?.clearance?.length || 0) + '</span></button><button class="registrar-nav-item" type="button" data-signatory-view="records" title="Records"><span class="registrar-nav-icon" aria-hidden="true">▤</span><span class="sidebar-label">Records</span><span class="registrar-count">' + records.length + '</span></button></nav></aside><div class="registrar-view-host"><section class="registrar-view" data-signatory-panel="queue"></section><section class="registrar-view" data-signatory-panel="records" hidden><section class="panel"><header class="panel-header"><div><h2 class="panel-title">Clearance Records</h2><p class="panel-description">Historical decisions and saved requirement evidence for this signatory role.</p></div></header><div class="table-toolbar"><input class="compact-input" type="search" data-signatory-record-search placeholder="Search student ID, email, or status" aria-label="Search clearance records"></div><div class="table-wrap"><table class="data-table signatory-records-table"><thead><tr><th>Name</th><th>Institutional Email</th><th>Student ID</th><th>Requirements</th><th>Actions</th></tr></thead><tbody data-signatory-record-rows></tbody></table></div></section></section></div></div>';
@@ -171,7 +191,6 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
     }
   };
   renderRecords();
-  const roleCode = role.trim().toUpperCase().replace(/[\s/-]+/g, '_').replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE').replace(/^CASHIER_FINANCE$/, 'CASHIER');
   const roleLabels = { GUIDANCE: 'Guidance Counselor', LIBRARIAN: 'Librarian', OSAS: 'OSAS', RESEARCH: 'Research', PROGRAM_HEAD: 'Program Head', CASHIER: 'Cashier / Finance', REGISTRAR: 'Registrar' };
   const normalizeStudentRecord = (record) => ({
     ...record,
@@ -196,11 +215,21 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
     workspace.queues ||= {};
     try { workspace.queues.activeStudents = await getActiveStudentDirectory(); }
     catch { workspace.queues.activeStudents = []; }
-    const activeStudents = workspace.queues.activeStudents;
+    const activeStudentsById = new Map();
+    for (const student of workspace.queues.activeStudents) {
+      const studentId = String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase();
+      if (!studentId) continue;
+      if (!activeStudentsById.has(studentId)) activeStudentsById.set(studentId, { ...student });
+      else {
+        const existing = activeStudentsById.get(studentId);
+        for (const [key, value] of Object.entries(student)) if ((existing[key] == null || existing[key] === '') && value != null && value !== '') existing[key] = value;
+      }
+    }
+    const activeStudents = [...activeStudentsById.values()];
+    workspace.queues.activeStudents = activeStudents;
     const localRecords = filterToActiveStudents((await getLocalSignatoryStudentRecords(roleCode)).map(normalizeStudentRecord), activeStudents);
     const merged = new Map();
     const activeById = new Map();
-    const roleCode = role.trim().toUpperCase().replace(/[\s/-]+/g, '_').replace(/^GUIDANCE_COUNSELOR$/, 'GUIDANCE').replace(/^CASHIER_FINANCE$/, 'CASHIER');
     const roleLabels = { GUIDANCE: 'Guidance Counselor', LIBRARIAN: 'Librarian', OSAS: 'OSAS', RESEARCH: 'Research', PROGRAM_HEAD: 'Program Head', CASHIER: 'Cashier / Finance', REGISTRAR: 'Registrar' };
     const defaults = RECORD_CHECKLIST_DEFAULTS[role] || [];
     for (const student of activeStudents) {
@@ -228,6 +257,8 @@ function buildSignatoryViews(host, workspace, role, options = {}) {
         student_id: master.student_id, school_or_emp_id: master.student_id,
         student_name: master.student_name, full_name: master.full_name,
         institutional_email: master.institutional_email, email: master.email,
+        checklist_json: Array.isArray(normalized.checklist_json) && normalized.checklist_json.length
+          ? normalized.checklist_json : (prior?.checklist_json || master.checklist_json),
       });
     };
     for (const record of filterToActiveStudents(records.map(normalizeStudentRecord), activeStudents)) mergeSavedRecord(record);

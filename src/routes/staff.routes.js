@@ -25,8 +25,7 @@ router.get('/student-directory', asyncRoute(async (_req, res) => {
   const [students] = await db.execute(
     `SELECT sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email, sm.program_level, sm.program
        FROM student_master_records sm
-       LEFT JOIN users u ON u.id = sm.user_id
-      WHERE sm.is_active = 1 AND (sm.user_id IS NULL OR u.is_active = 1)
+      WHERE sm.is_active = 1
       ORDER BY sm.full_name ASC`,
   );
   return res.json({ students });
