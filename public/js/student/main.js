@@ -180,10 +180,16 @@ function wireTabs() {
     cancelButton.disabled = true;
     cancelButton.textContent = 'Cancelling…';
     apiRequest('/student/requests/' + encodeURIComponent(requestId) + '/cancel', { method: 'POST' })
-      .then(async () => {
-        await refreshDashboard();
+      .then(async (result) => {
+        const request = snapshot?.requests?.find((item) => String(item.id) === String(requestId));
+        if (request) Object.assign(request, result.request || result.data?.request || {}, { status: 'CANCELLED', workflow_stage: 'CANCELLED' });
+        if (snapshot) {
+          snapshot.kpis.activeRequests = Math.max(0, Number(snapshot.kpis?.activeRequests || 0) - 1);
+          applySnapshot(snapshot);
+        }
         const wizard = await wizardPromise;
         wizard?.resetDraft();
+        await refreshDashboard().catch(() => {});
       })
       .catch((error) => {
         cancelButton.disabled = false;

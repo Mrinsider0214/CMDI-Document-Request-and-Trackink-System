@@ -60,6 +60,12 @@ function studentStageLabel(request) {
   return 'In Queue';
 }
 
+function canCancelRequest(request) {
+  const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
+  return ['SUBMITTED', 'CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE', 'PAYMENT_VERIFICATION'].includes(stage)
+    && !request.payment_verified && !request.released_at;
+}
+
 function renderStepper(currentStage) {
   const currentIndex = STAGES.findIndex(([stage]) => stage === currentStage);
   return '<ol class="stepper" aria-label="Request processing progress">' + STAGES.map(([stage, label], index) => {
@@ -195,7 +201,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') +
         (request.clearance_total > 0 && ['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage) ? '<span>' + escapeHtml(Number(request.cleared_signatories || 0)) + ' of ' + escapeHtml(request.clearance_total) + ' signatories cleared</span>' : request.clearance_tier === 'NONE' ? '<span>Clearance: Not Required</span>' : '') + '</div>' +
         renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
-        (!released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
+        (canCancelRequest(request) && !released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
     }).join('');
   }
 

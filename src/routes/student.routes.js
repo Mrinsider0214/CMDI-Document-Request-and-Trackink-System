@@ -33,7 +33,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const cutoff = evaluateCutoff(new Date(), settings);
   const clearances = await clearanceService.getClearanceStatus(req.user.id);
   const [requests] = await db.execute(
-    `SELECT r.id, r.tracking_code, r.quantity, r.computed_total_fee, r.workflow_stage,
+    `SELECT r.id, r.tracking_code, r.quantity, r.computed_total_fee, r.workflow_stage, r.payment_verified,
             r.queued_for_next_day, r.urgent_flag, r.release_window, r.created_at,
             c.code AS document_code, c.name AS document_name, c.processing_days_label
        FROM document_requests r JOIN document_catalog c ON c.id = r.document_id
@@ -42,7 +42,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   );
   const clearedCount = clearances.filter((entry) => entry.status === 'CLEARED').length;
   const readyCount = requests.filter((entry) => entry.workflow_stage === 'READY_FOR_PICKUP').length;
-  const activeCount = requests.filter((entry) => entry.workflow_stage !== 'READY_FOR_PICKUP').length;
+  const activeCount = requests.filter((entry) => !['READY_FOR_PICKUP', 'RELEASED', 'CANCELLED', 'CANCELED'].includes(String(entry.workflow_stage).toUpperCase())).length;
   return res.json({ success: true, data: {
     cutoff: { ...cutoff, timeZone: 'Asia/Manila', cutoffStart: settings.cutoff_start, cutoffEnd: settings.cutoff_end },
     clearances,
@@ -143,6 +143,50 @@ router.post('/requests', upload.fields([
   } catch (error) {
     await removeUploadedFiles(req);
     return next(error);
+  }
+}));
+
+router.post('/requests/:id/cancel', asyncRoute(async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) {
+    return res.status(400).json({ success: false, error: { code: 'INVALID_REQUEST_ID', message: 'Request ID is invalid.' } });
+  }
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, tracking_code, workflow_stage, payment_verified
+         FROM document_requests WHERE id = ? AND student_user_id = ? FOR UPDATE`,
+      [req.params.id, req.user.id],
+    );
+    const request = rows[0];
+    if (!request) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, error: { code: 'REQUEST_NOT_FOUND', message: 'Request was not found.' } });
+    }
+    if (['CANCELLED', 'CANCELED'].includes(String(request.workflow_stage).toUpperCase())) {
+      await connection.commit();
+      return res.json({ success: true, data: { request: { id: Number(request.id), status: 'CANCELLED', workflow_stage: 'CANCELLED' } } });
+    }
+    const cancellableStages = ['SUBMITTED', 'CLEARANCE_CHECK', 'PAYMENT_VERIFICATION'];
+    if (!cancellableStages.includes(String(request.workflow_stage).toUpperCase()) || request.payment_verified) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, error: {
+        code: 'REQUEST_NOT_CANCELLABLE', message: 'A request can only be cancelled before payment verification and processing start.',
+      } });
+    }
+    await connection.execute(
+      `UPDATE document_requests SET workflow_stage = 'CANCELLED' WHERE id = ? AND student_user_id = ?`,
+      [request.id, req.user.id],
+    );
+    await writeAuditLog({ actor: req.user, action: 'DOCUMENT_REQUEST_CANCELLED', targetType: 'document_request',
+      targetId: request.id, details: { trackingCode: request.tracking_code } }, connection);
+    await connection.commit();
+    return res.json({ success: true, data: { request: { id: Number(request.id), status: 'CANCELLED', workflow_stage: 'CANCELLED' } } });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
 }));
 

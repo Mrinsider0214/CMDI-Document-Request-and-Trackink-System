@@ -752,6 +752,7 @@ export async function syncClearanceAgentResults(requestId, pipeline) {
   const state = readStore();
   const request = state.requests.find((item) => String(item.id) === String(requestId));
   if (!request) throw new LocalRuleError('The request for these clearance results was not found.', 404, 'REQUEST_NOT_FOUND');
+  if (isCancelled(request)) return userClearances(state, request.student_user_id, request.id);
   const statusMap = { APPROVED: 'CLEARED', NEEDS_REVIEW: 'HOLD', REJECTED: 'HOLD', HOLD: 'HOLD', PENDING: 'PENDING' };
   for (const step of pipeline?.steps || []) {
     const evaluation = step.evaluation || step;
@@ -1096,17 +1097,13 @@ function submitStudentPayment(state, user, body) {
 }
 
 function cancelStudentRequest(state, user, id) {
-  if (String(id) === `clearance-${user.id}`) {
-    for (const record of userClearances(state, user.id)) if (record.status !== 'CLEARED') Object.assign(record, { status: 'PENDING', remarks: null, acted_by_user_id: null, updated_at: new Date().toISOString() });
-    writeStore(state);
-    return { request: { id, status: 'CANCELLED', workflow_stage: 'CANCELLED' } };
-  }
   const request = state.requests.find((entry) => String(entry.id) === String(id) && requestBelongsToUser(entry, user));
   if (!request) throw new LocalRuleError('Request was not found.', 404, 'REQUEST_NOT_FOUND');
   const stage = String(request.workflow_stage || request.status || '').trim().toUpperCase().replaceAll(' ', '_');
   if (isCancelled(request)) return { request: { id: request.id, status: 'CANCELLED', workflow_stage: 'CANCELLED' } };
-  if (stage === 'RELEASED')
-    throw new LocalRuleError('A released request can no longer be cancelled.', 409, 'REQUEST_NOT_CANCELLABLE');
+  if (!['SUBMITTED', 'CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE', 'PAYMENT_VERIFICATION'].includes(stage)
+      || request.payment_verified || request.released_at)
+    throw new LocalRuleError('A request can only be cancelled before payment verification and processing start.', 409, 'REQUEST_NOT_CANCELLABLE');
   const now = new Date().toISOString();
   request.status = 'CANCELLED';
   request.workflow_stage = 'CANCELLED';
