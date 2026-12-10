@@ -144,5 +144,8 @@ async function load(container) {
 
 export function mount(container, workspace) {
   if (workspace.role !== 'Cashier / Finance') throw new Error('Finance workspace role mismatch.');
-  render(container, workspace);
+  const content = document.createElement('div');
+  content.className = 'cashier-workspace-content';
+  container.replaceChildren(content);
+  render(content, workspace);
 }
