@@ -10,7 +10,44 @@ let editingId = null;
 
 function payload(response) { return response?.data || response || {}; }
 
+function deduplicateRecords(source = []) {
+  const rank = (record) => (record.user_id ? 4 : 0) + (Number(record.signatories_cleared || 0) / 10)
+    + (record.program ? 1 : 0) + (Date.parse(record.updated_at || '') || 0) / 1e15;
+  const groups = [];
+  for (const record of [...source].sort((a, b) => rank(b) - rank(a))) {
+    const id = String(record.student_id || '').trim().toUpperCase();
+    const email = String(record.institutional_email || '').trim().toLowerCase();
+    const matches = groups.filter((group) => (id && group.ids.has(id)) || (email && group.emails.has(email)));
+    if (!matches.length) {
+      groups.push({ record: { ...record }, ids: new Set(id ? [id] : []), emails: new Set(email ? [email] : []) });
+      continue;
+    }
+    const target = matches[0];
+    for (const duplicate of matches.slice(1)) {
+      Object.assign(target.record, {
+        full_name: target.record.full_name || duplicate.record.full_name,
+        program_level: target.record.program_level || duplicate.record.program_level,
+        program: target.record.program || duplicate.record.program,
+        signatories_cleared: Math.max(Number(target.record.signatories_cleared || 0), Number(duplicate.record.signatories_cleared || 0)),
+      });
+      for (const alias of duplicate.ids) target.ids.add(alias);
+      for (const alias of duplicate.emails) target.emails.add(alias);
+      groups.splice(groups.indexOf(duplicate), 1);
+    }
+    target.record.full_name ||= record.full_name;
+    target.record.student_id ||= record.student_id;
+    target.record.institutional_email ||= record.institutional_email;
+    target.record.program_level ||= record.program_level;
+    target.record.program ||= record.program;
+    target.record.signatories_cleared = Math.max(Number(target.record.signatories_cleared || 0), Number(record.signatories_cleared || 0));
+    if (id) target.ids.add(id);
+    if (email) target.emails.add(email);
+  }
+  return groups.map((group) => group.record);
+}
+
 function renderRows(container) {
+  records = deduplicateRecords(records);
   const term = container.querySelector('[data-master-search]').value.trim().toLowerCase();
   const filtered = records.filter((record) => [record.full_name, record.student_id, record.institutional_email, record.program_level, record.program]
     .some((value) => String(value || '').toLowerCase().includes(term)));
@@ -88,7 +125,7 @@ function render(container) {
 
 async function load(container) {
   const response = payload(await apiRequest(API));
-  records = Array.isArray(response.students) ? response.students : [];
+  records = deduplicateRecords(Array.isArray(response.students) ? response.students : []);
   renderRows(container);
 }
 

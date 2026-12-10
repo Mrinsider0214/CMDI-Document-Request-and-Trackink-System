@@ -2,6 +2,7 @@ import { apiRequest, getSessionUser } from './api.js';
 import {
   getSignatoryChecklist, saveSignatoryChecklist, submitSignatoryHumanReview,
 } from '../guidanceClearanceClient.js';
+import { getActiveStudentDirectory, filterToActiveStudents } from '../guidanceClearanceClient.js';
 
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -58,6 +59,16 @@ export function isUnresolvedClearance(record) {
 
 export function filterUnresolvedClearances(records = []) {
   return records.filter(isUnresolvedClearance);
+}
+
+export async function filterWorkspaceToActiveStudents(data) {
+  data.queues ||= {};
+  const activeStudents = await getActiveStudentDirectory();
+  data.queues.activeStudents = activeStudents;
+  for (const key of ['clearance', 'clearanceRecords', 'finalClearanceSignOff', 'academicEndorsement', 'goodMoralProcessing', 'paymentVerification', 'verifiedPayments']) {
+    if (Array.isArray(data.queues[key])) data.queues[key] = filterToActiveStudents(data.queues[key], activeStudents);
+  }
+  return data;
 }
 
 async function refreshWorkspace(container, fallbackReload) {

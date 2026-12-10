@@ -1,6 +1,6 @@
 import { apiRequest, getToken } from '../api.js';
 import { readRegistrarImport } from '../registrarImport.js';
-import { bindClearanceActions, clearanceTable, escapeHtml, filterUnresolvedClearances, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { bindClearanceActions, clearanceTable, escapeHtml, filterUnresolvedClearances, filterWorkspaceToActiveStudents, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Registrar';
 export const subtitle = 'Final clearance sign-off, document processing, and claims release.';
@@ -568,7 +568,7 @@ async function load(container, filter) {
     const claimNumber = container.dataset.claimNumber || container.querySelector('[data-claim-input]')?.value || '';
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Registrar') throw new Error('This queue is not assigned to the signed-in role.');
-    render(container, data, filter || 'ALL');
+    render(container, await filterWorkspaceToActiveStudents(data), filter || 'ALL');
     const claimInput = container.querySelector('[data-claim-input]');
     if (claimInput && claimNumber) claimInput.value = claimNumber;
     return true;

@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, formatDate, money, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, filterWorkspaceToActiveStudents, formatDate, money, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Cashier / Finance';
 export const subtitle = 'Tuition and clearance work alongside payment-slip verification.';
@@ -136,7 +136,7 @@ async function load(container) {
   try {
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Cashier / Finance') throw new Error('This queue is not assigned to the signed-in role.');
-    render(container, data);
+    render(container, await filterWorkspaceToActiveStudents(data));
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Finance workspace could not be loaded.') + '</div></div>';
   }

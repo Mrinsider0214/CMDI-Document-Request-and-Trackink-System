@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, sortRequestsFifo } from '../workspace-ui.js';
+import { clearanceTable, bindClearanceActions, escapeHtml, filterUnresolvedClearances, filterWorkspaceToActiveStudents, sortRequestsFifo } from '../workspace-ui.js';
 
 const UNIT_ROLES = ['Librarian', 'OSAS', 'Research'];
 const ROLE_TEMPLATES = {
@@ -33,7 +33,7 @@ async function load(container, expectedRole) {
   try {
     const data = await apiRequest('/staff/workspace');
     if (data.role !== expectedRole) throw new Error('This queue is not assigned to the signed-in role.');
-    render(container, data);
+    render(container, await filterWorkspaceToActiveStudents(data));
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Clearance queue could not be loaded.') + '</div></div>';
   }

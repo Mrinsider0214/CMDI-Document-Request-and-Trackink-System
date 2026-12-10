@@ -54,12 +54,24 @@ router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), 
   const student = validateStudentMaster(req.body);
   const connection = await db.getConnection();
   let saved;
+  let merged = false;
   try {
     await connection.beginTransaction();
+    const [masterMatches] = await connection.execute(
+      `SELECT sm.*,
+              (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
+                WHERE cr.student_user_id = sm.user_id AND cr.status = 'CLEARED') AS signatories_cleared
+         FROM student_master_records sm
+        WHERE LOWER(TRIM(sm.student_id)) = LOWER(?) OR LOWER(TRIM(sm.institutional_email)) = LOWER(?)
+        ORDER BY sm.is_active DESC, signatories_cleared DESC, sm.updated_at DESC LIMIT 1 FOR UPDATE`,
+      [student.student_id, student.institutional_email],
+    );
+    const existing = masterMatches[0] || null;
     const [matches] = await connection.execute(
       `SELECT id, portal_type FROM users
-        WHERE school_or_emp_id = ? OR email = ? LIMIT 1 FOR UPDATE`,
-      [student.student_id, student.institutional_email],
+        WHERE (LOWER(TRIM(school_or_emp_id)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) OR id = ?)
+        LIMIT 1 FOR UPDATE`,
+      [student.student_id, student.institutional_email, existing?.user_id || 0],
     );
     const linkedUser = matches[0];
     if (linkedUser && linkedUser.portal_type !== 'student') {
@@ -69,16 +81,28 @@ router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), 
     let userId = linkedUser?.id || null;
     if (linkedUser) {
       await connection.execute('UPDATE users SET full_name = ?, school_or_emp_id = ?, email = ?, program_level = ?, strand_or_course = ? WHERE id = ?',
-        [student.full_name, student.student_id, student.institutional_email, student.program_level, student.program, userId]);
+        [student.full_name, student.student_id, student.institutional_email, existing?.program_level || student.program_level, existing?.program || student.program, userId]);
     }
-    const [insert] = await connection.execute(
-      `INSERT INTO student_master_records
-       (user_id, full_name, student_id, institutional_email, program_level, program, created_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [userId, student.full_name, student.student_id, student.institutional_email, student.program_level, student.program, req.user.id],
-    );
-    saved = { id: Number(insert.insertId), ...student, user_id: userId };
-    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_CREATED', targetType: 'student_master_record', targetId: saved.id,
+    const programLevel = existing?.program_level || student.program_level;
+    const program = student.program || existing?.program || null;
+    if (existing) {
+      await connection.execute(
+        `UPDATE student_master_records SET user_id = ?, full_name = ?, student_id = ?, institutional_email = ?, program_level = ?, program = ?, is_active = 1 WHERE id = ?`,
+        [userId, student.full_name, student.student_id, student.institutional_email, programLevel, program, existing.id],
+      );
+      merged = true;
+      saved = { id: Number(existing.id), ...student, program, program_level: programLevel, user_id: userId,
+        signatories_cleared: Number(existing.signatories_cleared || 0) };
+    } else {
+      const [insert] = await connection.execute(
+        `INSERT INTO student_master_records
+         (user_id, full_name, student_id, institutional_email, program_level, program, created_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [userId, student.full_name, student.student_id, student.institutional_email, programLevel, program, req.user.id],
+      );
+      saved = { id: Number(insert.insertId), ...student, program, program_level: programLevel, user_id: userId };
+    }
+    await writeAuditLog({ actor: req.user, action: merged ? 'STUDENT_MASTER_UPDATED' : 'STUDENT_MASTER_CREATED', targetType: 'student_master_record', targetId: saved.id,
       details: { studentId: student.student_id, linkedUserId: userId } }, connection);
     await connection.commit();
   } catch (error) {
@@ -87,9 +111,9 @@ router.post('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), 
     throw error;
   } finally { connection.release(); }
   await provisionStudentSignatoryRecords({ ...student, student_name: student.full_name, updated_by: req.user.fullName || req.user.email });
-  await syncCmdiStudentIdentity({ ...student, student_name: student.full_name, old_email: student.institutional_email });
+  await syncCmdiStudentIdentity({ ...saved, student_name: saved.full_name, old_email: saved.institutional_email });
   const reevaluations = await reevaluateAllActiveRequestsForStudent(student.student_id);
-  return res.status(201).json({ success: true, data: { student: { ...saved, signatories_cleared: 0, signatories_total: 7 }, reevaluations } });
+  return res.status(merged ? 200 : 201).json({ success: true, data: { student: { ...saved, signatories_cleared: Number(saved.signatories_cleared || 0), signatories_total: 7 }, reevaluations } });
 }));
 
 const updateStudentMasterRecord = asyncRoute(async (req, res) => {
@@ -139,12 +163,19 @@ router.patch('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMI
 router.put('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), updateStudentMasterRecord);
 
 router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), asyncRoute(async (req, res) => {
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ success: false, error: { code: 'INVALID_STUDENT_ID', message: 'Student record ID is invalid.' } });
+  const selector = decodeURIComponent(req.params.id).trim();
+  if (!selector) return res.status(400).json({ success: false, error: { code: 'INVALID_STUDENT_ID', message: 'Student record ID is invalid.' } });
   const connection = await db.getConnection();
   let student;
   try {
     await connection.beginTransaction();
-    const [rows] = await connection.execute('SELECT * FROM student_master_records WHERE id = ? AND is_active = 1 FOR UPDATE', [req.params.id]);
+    const numericSelector = /^\d+$/.test(selector) ? Number(selector) : 0;
+    const [rows] = await connection.execute(
+      `SELECT * FROM student_master_records
+        WHERE is_active = 1 AND (id = ? OR LOWER(TRIM(student_id)) = LOWER(?) OR LOWER(TRIM(institutional_email)) = LOWER(?))
+        ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE`,
+      [numericSelector, selector, selector, numericSelector],
+    );
     student = rows[0];
     if (!student) { const error = new Error('Student master record was not found.'); error.status = 404; error.code = 'STUDENT_MASTER_NOT_FOUND'; throw error; }
     if (!student.user_id) {
@@ -158,8 +189,8 @@ router.delete('/student-master-records/:id', requireRoles('SUPER_ADMIN', 'IT_ADM
       await connection.execute('UPDATE users SET is_active = 0 WHERE id = ? AND portal_type = \'student\'', [student.user_id]);
       await connection.execute('DELETE FROM clearance_records WHERE student_user_id = ?', [student.user_id]);
     }
-    await connection.execute('DELETE FROM student_master_records WHERE id = ?', [req.params.id]);
-    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_DELETED', targetType: 'student_master_record', targetId: req.params.id,
+    await connection.execute('DELETE FROM student_master_records WHERE id = ?', [student.id]);
+    await writeAuditLog({ actor: req.user, action: 'STUDENT_MASTER_DELETED', targetType: 'student_master_record', targetId: student.id,
       details: { studentId: student.student_id, linkedUserId: student.user_id } }, connection);
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }

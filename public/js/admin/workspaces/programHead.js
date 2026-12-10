@@ -1,6 +1,6 @@
 import { apiRequest, getSessionUser } from '../api.js';
 import { submitSignatoryHumanReview } from '../../guidanceClearanceClient.js';
-import { bindClearanceActions, bindSignatoryChecklist, clearanceTable, escapeHtml, filterUnresolvedClearances, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
+import { bindClearanceActions, bindSignatoryChecklist, clearanceTable, escapeHtml, filterUnresolvedClearances, filterWorkspaceToActiveStudents, formatDate, setNotice, sortRequestsFifo, statusBadge } from '../workspace-ui.js';
 
 export const title = 'Program Head';
 export const subtitle = 'Cashier / Finance, Guidance, Librarian, OSAS, and Research must be cleared before endorsement.';
@@ -79,7 +79,7 @@ async function load(container) {
   try {
     const data = await apiRequest('/staff/workspace');
     if (data.role !== 'Program Head') throw new Error('This queue is not assigned to the signed-in role.');
-    render(container, data);
+    render(container, await filterWorkspaceToActiveStudents(data));
   } catch (error) {
     container.innerHTML = '<div class="panel"><div class="state state-error" role="alert">' + escapeHtml(error.message || 'Endorsement queue could not be loaded.') + '</div></div>';
   }

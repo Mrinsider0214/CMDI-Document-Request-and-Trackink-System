@@ -436,7 +436,7 @@ function safeUser(user) {
 function register(portal, body) {
   const state = readStore();
   const email = validEmail(getField(body, 'email'));
-  const existing = state.users.find((user) => user.email === email);
+  const existing = state.users.find((user) => normalizeEmail(user.email) === email);
   if (existing) {
     if (existing.portal_type !== portal) throw new LocalRuleError('This account belongs to a different portal.', 403, 'PORTAL_FORBIDDEN');
     throw new LocalRuleError('An account with this email already exists.', 409, 'EMAIL_ALREADY_REGISTERED');
@@ -463,7 +463,8 @@ function register(portal, body) {
     role = getField(body, 'role');
     if (!REGISTRABLE_STAFF_ROLES.includes(role)) throw new LocalRuleError('Choose an available staff role.', 400, 'INVALID_ROLE');
   }
-  if (state.users.some((user) => user.portal_type === portal && user.school_or_emp_id.toLowerCase() === schoolId.toLowerCase())) {
+  if (state.users.some((user) => user.portal_type === portal
+      && String(user.school_or_emp_id || '').trim().toUpperCase() === schoolId.trim().toUpperCase())) {
     throw new LocalRuleError('This ID is already registered in this portal.', 409, 'ID_ALREADY_REGISTERED');
   }
   const user = {
@@ -472,6 +473,35 @@ function register(portal, body) {
     strand_or_course: strandOrCourse, is_active: true,
   };
   state.users.push(user);
+  if (portal === 'student') {
+    state.students ||= [];
+    const normalizedId = schoolId.trim().toUpperCase();
+    const normalizedEmail = email.trim().toLowerCase();
+    const matches = state.students.filter((student) =>
+      String(student.student_id || student.school_or_emp_id || '').trim().toUpperCase() === normalizedId
+      || String(student.institutional_email || student.email || '').trim().toLowerCase() === normalizedEmail);
+    const master = [...matches].sort((a, b) => Number(Boolean(b.user_id)) - Number(Boolean(a.user_id))
+      || masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
+    if (master) {
+      const preserved = [...matches].sort((a, b) => masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
+      Object.assign(master, {
+        user_id: user.id,
+        full_name: master.full_name || fullName,
+        student_id: master.student_id || schoolId,
+        institutional_email: master.institutional_email || email,
+        program_level: master.program_level || programLevel,
+        program: master.program || preserved?.program || strandOrCourse,
+        updated_at: new Date().toISOString(),
+      });
+      Object.assign(user, { school_or_emp_id: master.student_id, email: master.institutional_email,
+        full_name: master.full_name, program_level: master.program_level, strand_or_course: master.program || strandOrCourse });
+      state.students = state.students.filter((student) => student === master || !matches.includes(student));
+    } else {
+      state.students.push({ id: nextId(state, 'studentMaster'), user_id: user.id, full_name: fullName,
+        student_id: schoolId, institutional_email: email, program_level: programLevel,
+        program: strandOrCourse, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    }
+  }
   addAudit(state, user, portal === 'student' ? 'STUDENT_REGISTERED' : 'STAFF_REGISTERED', 'user', user.id);
   writeStore(state);
   return { token: issueToken(portal, user), user: safeUser(user) };
@@ -1902,22 +1932,36 @@ function studentMasterRoute(state, user, path, method, body) {
   if (path === base && method === 'GET') return { students: state.students.map((record) => masterRecordSummary(state, record)).sort((a, b) => a.full_name.localeCompare(b.full_name)) };
   if (path === base && method === 'POST') {
     const student = validateMasterBody(body);
-    if (state.students.some((item) => String(item.student_id).toUpperCase() === student.student_id.toUpperCase()
-      || String(item.institutional_email).toLowerCase() === student.institutional_email)) throw new LocalRuleError('Student ID or institutional email already exists.', 409, 'STUDENT_MASTER_DUPLICATE');
-    const account = state.users.find((item) => item.portal_type === 'student' && (String(item.school_or_emp_id).toUpperCase() === student.student_id.toUpperCase()
-      || String(item.email).toLowerCase() === student.institutional_email));
-    if (account) Object.assign(account, { full_name: student.full_name, school_or_emp_id: student.student_id, email: student.institutional_email, program_level: student.program_level, strand_or_course: student.program });
-    const record = { id: nextId(state, 'studentMaster'), user_id: account?.id || null, ...student, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-    state.students.push(record);
-    provisionLocalSignatoryRecords(state, student);
+    const matches = state.students.filter((item) => String(item.student_id || '').trim().toUpperCase() === student.student_id.trim().toUpperCase()
+      || String(item.institutional_email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase());
+    const existing = [...matches].sort((a, b) => Number(Boolean(b.user_id)) - Number(Boolean(a.user_id))
+      || masterRecordSummary(state, b).signatories_cleared - masterRecordSummary(state, a).signatories_cleared)[0];
+    const account = state.users.find((item) => item.portal_type === 'student' && (
+      String(item.school_or_emp_id || '').trim().toUpperCase() === student.student_id.trim().toUpperCase()
+      || String(item.email || '').trim().toLowerCase() === student.institutional_email.trim().toLowerCase()));
+    if (account) Object.assign(account, { full_name: student.full_name, school_or_emp_id: student.student_id, email: student.institutional_email,
+      program_level: account.program_level || student.program_level, strand_or_course: account.strand_or_course || student.program });
+    const record = existing || { id: nextId(state, 'studentMaster'), created_at: new Date().toISOString() };
+    Object.assign(record, { ...student, user_id: account?.id || existing?.user_id || null,
+      program: student.program || existing?.program || null, updated_at: new Date().toISOString() });
+    if (!existing) state.students.push(record);
+    else state.students = state.students.filter((item) => item === record || !matches.includes(item));
+    const effectiveStudent = { ...student, program: record.program };
+    provisionLocalSignatoryRecords(state, effectiveStudent);
     reevaluateLocalStudent(state, student.student_id);
-    addAudit(state, user, 'STUDENT_MASTER_CREATED', 'student_master_record', record.id, { studentId: student.student_id });
+    addAudit(state, user, existing ? 'STUDENT_MASTER_UPDATED' : 'STUDENT_MASTER_CREATED', 'student_master_record', record.id, { studentId: student.student_id });
     writeStore(state);
     return { student: masterRecordSummary(state, record) };
   }
-  const match = new RegExp(`^${base}/(\\d+)$`).exec(path);
+  const match = new RegExp(`^${base}/([^/]+)$`).exec(path);
   if (!match) return null;
-  const record = state.students.find((item) => Number(item.id) === Number(match[1]));
+  let record;
+  try {
+    const selector = decodeURIComponent(match[1]);
+    record = state.students.find((item) => String(item.id) === selector)
+      || state.students.find((item) => String(item.student_id || '').trim().toUpperCase() === selector.trim().toUpperCase()
+        || String(item.institutional_email || '').trim().toLowerCase() === selector.trim().toLowerCase());
+  } catch { record = null; }
   if (!record) throw new LocalRuleError('Student master record was not found.', 404, 'STUDENT_MASTER_NOT_FOUND');
   if (method === 'PATCH' || method === 'PUT') {
     const next = validateMasterBody(body);

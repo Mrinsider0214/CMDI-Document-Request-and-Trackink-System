@@ -52,11 +52,41 @@ router.post('/register', registrationValidators, validateRequest, asyncRoute(asy
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
+    const requestedStudentId = req.body.school_or_emp_id.trim();
+    const [masterMatches] = await connection.execute(
+      `SELECT sm.*,
+              (SELECT COUNT(DISTINCT cr.signatory_role) FROM clearance_records cr
+                WHERE cr.student_user_id = sm.user_id AND cr.status = 'CLEARED') AS signatories_cleared
+         FROM student_master_records sm
+        WHERE LOWER(TRIM(sm.student_id)) = LOWER(?) OR LOWER(TRIM(sm.institutional_email)) = LOWER(?)
+        ORDER BY sm.is_active DESC, signatories_cleared DESC, sm.updated_at DESC LIMIT 1 FOR UPDATE`,
+      [requestedStudentId, email],
+    );
+    const master = masterMatches[0] || null;
+    const studentId = master?.student_id || requestedStudentId;
+    const studentEmail = master?.institutional_email || email;
+    const [existingUsers] = await connection.execute(
+      `SELECT id, portal_type FROM users
+        WHERE LOWER(TRIM(school_or_emp_id)) = LOWER(?) OR LOWER(TRIM(email)) = LOWER(?) OR id = ?
+        LIMIT 1 FOR UPDATE`,
+      [studentId, studentEmail, master?.user_id || 0],
+    );
+    if (existingUsers[0]) {
+      const error = new Error(existingUsers[0].portal_type === 'student'
+        ? 'An account with this student ID or email already exists.'
+        : 'This identity belongs to a different portal.');
+      error.status = 409;
+      error.code = existingUsers[0].portal_type === 'student' ? 'EMAIL_ALREADY_REGISTERED' : 'PORTAL_FORBIDDEN';
+      throw error;
+    }
+    const programLevel = master?.program_level || req.body.program_level;
+    const strandOrCourse = master?.program || req.body.strand_or_course.trim();
+    const fullName = master?.full_name || req.body.full_name.trim();
     const [result] = await connection.execute(
       `INSERT INTO users (full_name, school_or_emp_id, email, password_hash, portal_type, role, program_level, strand_or_course)
        VALUES (?, ?, ?, ?, 'student', ?, ?, ?)`,
-      [req.body.full_name.trim(), req.body.school_or_emp_id.trim(), email, passwordHash,
-        STUDENT_ROLE, req.body.program_level, req.body.strand_or_course.trim()],
+      [fullName, studentId, studentEmail, passwordHash,
+        STUDENT_ROLE, programLevel, strandOrCourse],
     );
     const [rows] = await connection.execute(
       `SELECT id, full_name, school_or_emp_id, email, portal_type, role, program_level, strand_or_course
@@ -65,6 +95,21 @@ router.post('/register', registrationValidators, validateRequest, asyncRoute(asy
     const user = rows[0];
     const token = authToken(user);
     await createStudentClearanceRecords(user.id, connection);
+    if (master) {
+      await connection.execute(
+        `UPDATE student_master_records
+            SET user_id = ?, full_name = ?, student_id = ?, institutional_email = ?, program_level = ?, program = ?, is_active = 1
+          WHERE id = ?`,
+        [user.id, master.full_name || user.full_name, master.student_id || user.school_or_emp_id,
+          master.institutional_email || user.email, programLevel, master.program || strandOrCourse, master.id],
+      );
+    } else {
+      await connection.execute(
+        `INSERT INTO student_master_records (user_id, full_name, student_id, institutional_email, program_level, program)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [user.id, user.full_name, user.school_or_emp_id, user.email, programLevel, strandOrCourse],
+      );
+    }
     await writeAuditLog({ actor: { id: user.id, portalType: 'student', role: STUDENT_ROLE },
       action: 'STUDENT_REGISTERED', targetType: 'user', targetId: user.id }, connection);
     await connection.commit();
