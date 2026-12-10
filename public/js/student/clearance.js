@@ -26,23 +26,11 @@ export function renderClearance(records = [], request = null) {
   const byRole = new Map(records.map((record) => [record.signatory_role, record]));
   const tier = request?.clearance_tier || 'FULL';
   const roles = request?.required_signatories || (tier === 'DIPLOMA' ? ['Cashier / Finance', 'Registrar'] : tier === 'NONE' ? [] : SIGNATORIES);
-  const allCleared = roles.every((role) => byRole.get(role)?.status === 'CLEARED');
-  let office = {};
-  try {
-    office = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
-      .formatToParts(new Date()).reduce((result, part) => (result[part.type] = part.value, result), {});
-  } catch { /* Keep the informational notice visible when time-zone formatting is unavailable. */ }
-  const closed = ['Sat', 'Sun'].includes(office.weekday) || Number(office.hour) < 8 || Number(office.hour) >= 17;
-  const next = new Date(Date.UTC(Number(office.year), Number(office.month) - 1, Number(office.day)));
-  if (Number(office.hour) >= 17 || ['Sat', 'Sun'].includes(office.weekday)) do { next.setUTCDate(next.getUTCDate() + 1); } while ([0, 6].includes(next.getUTCDay()));
-  const officeDate = closed ? next.toISOString().slice(0, 10) : null;
-  const officeNotice = document.createElement('li');
-  officeNotice.className = 'policy-callout';
-  officeNotice.textContent = 'AI Clearance verification runs 24/7 and reflects live requirement records immediately. Signatory offices and Registrar counters operate Monday–Friday, 8:00 AM–5:00 PM (closed on weekends).' + (closed ? ' Manual office review for HOLD items, physical processing, and counter release are queued for the next working day window: ' + officeDate + '.' : ' Manual office review, physical processing, and counter release are handled during this office window.');
+  const allCleared = roles.every((role) => ['CLEARED', 'APPROVED'].includes(String(byRole.get(role)?.status || '').toUpperCase()));
+  const clearedCount = records.filter((record) => ['CLEARED', 'APPROVED'].includes(String(record.status || '').toUpperCase()) && roles.includes(record.signatory_role)).length;
   list.innerHTML = tier === 'NONE'
     ? '<li class="state state-empty">' + escapeHtml(request?.document_name || 'This document') + ' does not require clearance.</li>'
     : renderClearanceCards(records.filter((record) => roles.includes(record.signatory_role)), { roles });
-  list.prepend(officeNotice);
   const guidance = request?.guidance;
   if (guidance?.routing?.next_step) {
     const item = document.createElement('li');
@@ -65,12 +53,6 @@ export function renderClearance(records = [], request = null) {
       detail.textContent = reasons.join(' · ');
       item.append(detail);
     }
-    if (guidance.office_hours_notice) {
-      const notice = document.createElement('p');
-      notice.className = 'policy-callout';
-      notice.textContent = guidance.office_hours_notice;
-      item.append(notice);
-    }
     list.prepend(item);
   }
   state.classList.add('hidden');
@@ -81,7 +63,7 @@ export function renderClearance(records = [], request = null) {
     ? '0 clearance records. Records will appear after you choose a document and start a request.'
     : allCleared
       ? 'All ' + roles.length + ' required signatories are cleared. Your print-friendly copy is ready.'
-      : records.filter((record) => record.status === 'CLEARED' && roles.includes(record.signatory_role)).length + ' of ' + roles.length + ' signatories are cleared. The download becomes available when all required signatories are cleared.';
+    : clearedCount + ' of ' + roles.length + ' signatories are cleared. The download becomes available when all required signatories are cleared.';
 }
 
 export function renderClearanceCards(records = [], { compact = false, roles = SIGNATORIES } = {}) {

@@ -1,4 +1,4 @@
-import { apiRequest } from './api.js';
+import { apiRequest, getOfficeHoursNotice } from './api.js';
 import { renderClearanceCards } from './clearance.js';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
@@ -237,7 +237,16 @@ export async function initWizard({ getClearances, getActiveRequest, onRequestCre
       const selected = currentDocument();
       if (request && selected) void onClearanceEvaluation?.(request, selected);
     }
-    if (index === 3) renderFeeSummary();
+    if (index === 3) {
+      renderFeeSummary();
+      const officeNotice = documentObject('payment-office-hours-notice');
+      if (officeNotice) {
+        officeNotice.textContent = getOfficeHoursNotice('payment');
+        officeNotice.classList.remove('hidden');
+      }
+    } else {
+      documentObject('payment-office-hours-notice')?.classList.add('hidden');
+    }
   }
 
   function resumeActiveRequest(request) {

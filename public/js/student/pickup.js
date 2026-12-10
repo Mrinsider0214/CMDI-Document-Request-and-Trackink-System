@@ -1,4 +1,4 @@
-import { apiRequest } from './api.js';
+import { apiRequest, getOfficeHoursNotice } from './api.js';
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -55,7 +55,7 @@ function renderCard(request) {
     const details = element('div', 'pickup-pass-details');
     details.append(element('h4', 'card-title', request.document_name), element('p', 'claim-number', 'Claim Number: ' + (request.claim_number || request.claim_code || 'Pending')),
       element('p', 'card-description', 'Release window: ' + (request.release_window || 'Contact the Registrar')),
-      element('p', 'card-description', 'Present this pass and a valid ID at the Registrar’s Claims & Release Counter.'));
+      element('p', 'policy-callout', getOfficeHoursNotice('pickup')));
     pass.append(qr, details);
     card.append(pass);
   } else if (status === 'RELEASED') {
@@ -87,7 +87,7 @@ function bindList(list) {
       if (window.QRCode) new QRCode(qr, { text: pass.qrPayload, width: 320, height: 320, correctLevel: QRCode.CorrectLevel.M });
       else qr.textContent = 'QR code library unavailable. Use claim number ' + pass.claimCode;
       const details = element('div', 'pickup-pass-details');
-      details.append(element('h4', 'card-title', pass.documentName), element('p', 'claim-number', 'Claim Number: ' + pass.claimCode), element('p', 'card-description', 'Release window: ' + (pass.releaseWindow || 'Not assigned')));
+      details.append(element('h4', 'card-title', pass.documentName), element('p', 'claim-number', 'Claim Number: ' + pass.claimCode), element('p', 'card-description', 'Release window: ' + (pass.releaseWindow || 'Not assigned')), element('p', 'policy-callout', getOfficeHoursNotice('pickup')));
       container.replaceChildren(qr, details);
       container.classList.remove('hidden');
       button.textContent = 'Refresh Claim Number & QR Code';

@@ -1,5 +1,5 @@
 import { initAuth } from './auth.js';
-import { apiRequest, refreshSharedStore, getSessionUser } from './api.js';
+import { apiRequest, refreshSharedStore, getSessionUser, getStudentClearanceRecords } from './api.js';
 import { evaluateAllClearances } from '../guidanceClearanceClient.js';
 import { getStudentClearanceFlags, syncClearanceAgentResults } from '../local-demo-store.js';
 import {
@@ -66,7 +66,10 @@ async function evaluateStudentClearance(request, documentRecord, { force = false
       : documentCode.includes('DIPLOMA') ? 'DIPLOMA' : documentCode.replace(/[^A-Z0-9]+/g, '_');
   const evaluation = (async () => {
     try {
-      const studentData = await getStudentClearanceFlags(request.id);
+      const studentData = await getStudentClearanceFlags(request.id, {
+        studentId: user.schoolOrEmpId || user.school_or_emp_id || request.school_or_emp_id || request.student_id,
+        email: user.email || request.email,
+      });
       const flags = Object.fromEntries(Object.entries(clearanceStudentFlags).map(([field, fallback]) => [
         field, studentData[field] ?? request[field] ?? user[field] ?? fallback,
       ]));
@@ -333,6 +336,7 @@ function applySnapshot(data) {
   renderDashboard(data);
   renderClearance(data.clearances || [], activeStudentRequest());
   renderPickup(data.requests || []);
+  void syncStudentClearanceRecords().catch(() => {});
   const active = activeStudentRequest();
   const doc = active && ((data.documents || data.catalog || []).find((item) => String(item.id) === String(active.document_id))
     || { code: active.document_code || active.document_type, name: active.document_name });
@@ -365,6 +369,22 @@ async function refreshDashboard() {
     }
     throw error;
   }
+}
+
+async function syncStudentClearanceRecords() {
+  const result = await getStudentClearanceRecords();
+  if (!snapshot || !Array.isArray(result?.records)) return result;
+  const byRole = new Map((snapshot.clearances || []).map((record) => [record.signatory_role, record]));
+  for (const record of result.records) {
+    const current = byRole.get(record.signatory_role);
+    const currentTime = new Date(current?.updated_at || 0).getTime();
+    const recordTime = new Date(record.updated_at || 0).getTime();
+    byRole.set(record.signatory_role, current && current.request_id && currentTime > recordTime ? current : record);
+  }
+  snapshot.clearances = [...byRole.values()];
+  snapshot.clearanceProgress = { ...(snapshot.clearanceProgress || {}), cleared: snapshot.clearances.filter((item) => ['CLEARED', 'APPROVED'].includes(String(item.status || '').toUpperCase())).length, total: 7 };
+  renderClearance(snapshot.clearances, activeStudentRequest());
+  return result;
 }
 
 function enterDashboard(user, dashboard, error) {
@@ -410,7 +430,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('cmdi:student-sync-request', async () => {
     const button = document.querySelector('[data-pickup-sync]');
     if (button) { button.disabled = true; button.textContent = 'Syncing…'; }
-    try { await refreshSharedStore(); await refreshDashboard(); await reevaluateActiveClearance(); }
+    try { await refreshSharedStore(); await refreshDashboard(); await syncStudentClearanceRecords(); await reevaluateActiveClearance(); }
     catch (error) { showPickupError(error); }
     finally {
       const current = document.querySelector('[data-pickup-sync]');
@@ -437,6 +457,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       await refreshSharedStore();
       await refreshDashboard();
+      await syncStudentClearanceRecords();
       await reevaluateActiveClearance();
       button.textContent = 'Synced';
       window.setTimeout(() => { button.textContent = 'Sync'; }, 1500);

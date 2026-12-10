@@ -582,6 +582,7 @@ function seedLocalSignatoryStudentRecords(state) {
           if (role === 'OSAS' && item.requirement_key === 'school_property_returned' && item.checked) { item.checked = false; changed = true; }
           if (role === 'CASHIER' && item.requirement_key === 'balance_paid' && !item.checked) { item.checked = true; changed = true; }
         }
+        if (changed) existing.updated_at = new Date().toISOString();
       }
       continue;
     }
@@ -593,7 +594,7 @@ function seedLocalSignatoryStudentRecords(state) {
         checked: !(profile.student_id === '01-COLL-24-1234' && role === 'OSAS' && requirement_key === 'school_property_returned'),
       })),
       updated_by: 'System seed',
-      updated_at: new Date(0).toISOString(),
+      updated_at: new Date().toISOString(),
     });
     changed = true;
   }
@@ -810,21 +811,26 @@ export async function isLocalRequestCancelled(requestId) {
   return Boolean(request && isCancelled(request));
 }
 
-export async function getStudentClearanceFlags(requestId) {
+export async function getStudentClearanceFlags(requestId, identity = {}) {
   await initializeSharedStore();
   const state = readStore();
   if (seedLocalSignatoryStudentRecords(state)) writeStore(state);
-  const request = state.requests.find((item) => String(item.id) === String(requestId));
-  if (!request) return {};
-  const user = state.users.find((item) => item.id === request.student_user_id) || {};
-  const student = (state.students || []).find((item) => String(item.user_id ?? item.student_user_id ?? item.id) === String(request.student_user_id)) || {};
+  const request = requestId == null ? null : state.requests.find((item) => String(item.id) === String(requestId));
+  const user = request ? state.users.find((item) => item.id === request.student_user_id) || {}
+    : state.users.find((item) => String(item.school_or_emp_id || '').trim().toUpperCase() === String(identity.studentId || '').trim().toUpperCase()
+      || String(item.email || '').trim().toLowerCase() === String(identity.email || '').trim().toLowerCase()) || {};
+  const student = (state.students || []).find((item) => String(item.user_id ?? item.student_user_id ?? item.id) === String(request?.student_user_id || user.id)) || {};
+  if (!request && !user.id && !identity.studentId && !identity.email) return {};
+  const identityId = identity.studentId || user.school_or_emp_id || student.school_or_emp_id || student.student_id || '';
+  const identityEmail = String(identity.email || user.email || student.institutional_email || '').trim().toLowerCase();
   const checklists = {};
   const studentIdentifiers = new Set([
-    request.id, request.student_user_id, user.id, user.school_or_emp_id,
+    request?.id, request?.student_user_id, user.id, identityId,
     student.school_or_emp_id, student.student_id,
   ].filter((value) => value != null).map(String));
   for (const row of (state.student_requirement_checks || []).filter((item) =>
-    String(item.request_id) === String(requestId) || studentIdentifiers.has(String(item.student_id)))) {
+    (request && String(item.request_id) === String(request.id)) || studentIdentifiers.has(String(item.student_id))
+      || String(item.institutional_email || '').trim().toLowerCase() === identityEmail)) {
     const role = normalizeChecklistRole(row.role);
     checklists[role] ||= { items: [], has_saved_checks: true };
     const existingItem = checklists[role].items.find((item) => item.requirement_key === row.requirement_key);
@@ -837,22 +843,100 @@ export async function getStudentClearanceFlags(requestId) {
       else checklists[role].items.push(item);
     }
   }
-  const prior_signatory_records = userClearances(state, request.student_user_id, request.id).map((record) => ({
+  const prior_signatory_records = request ? userClearances(state, request.student_user_id, request.id).map((record) => ({
     signatory_role: record.signatory_role,
     status: record.status,
     decision: record.decision || null,
     remarks: record.remarks || null,
     reasons: Array.isArray(record.reasons) ? record.reasons : [],
     actor_type: record.actor_type || null,
-  }));
-  const studentRecordIds = new Set([user.school_or_emp_id, student.school_or_emp_id, student.student_id].filter(Boolean).map(String));
+  })) : [];
+  const studentRecordIds = new Set([identityId, user.school_or_emp_id, student.school_or_emp_id, student.student_id].filter(Boolean).map((value) => String(value).trim().toUpperCase()));
   const signatory_student_records = Object.fromEntries((state.signatory_student_records || [])
-    .filter((record) => studentRecordIds.has(String(record.student_id)))
+    .filter((record) => studentRecordIds.has(String(record.student_id).trim().toUpperCase()) || String(record.institutional_email || '').trim().toLowerCase() === identityEmail)
     .map((record) => [normalizeChecklistRole(record.role), record]));
   for (const [role, record] of Object.entries(signatory_student_records)) {
     checklists[role] = { items: record.checklist_json || [], has_saved_checks: true };
   }
-  return { ...user, ...student, ...request, checklists, signatory_student_records, prior_signatory_records };
+  return { ...user, ...student, ...(request || {}), student_id: identityId || user.student_id, email: identityEmail || user.email, checklists, signatory_student_records, prior_signatory_records };
+}
+
+export async function getStudentClearanceRecords(studentId, email) {
+  await initializeSharedStore();
+  const state = readStore();
+  const seeded = seedLocalSignatoryStudentRecords(state);
+  const idKey = String(studentId || '').trim().toUpperCase();
+  const emailKey = String(email || '').trim().toLowerCase();
+  const student = (state.students || []).find((item) => (idKey && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === idKey)
+    || (emailKey && String(item.institutional_email || '').trim().toLowerCase() === emailKey));
+  const user = (state.users || []).find((item) => (idKey && String(item.school_or_emp_id || item.student_id || '').trim().toUpperCase() === idKey)
+    || (emailKey && String(item.email || '').trim().toLowerCase() === emailKey)) || {};
+  const resolvedId = idKey || String(user.school_or_emp_id || student?.student_id || student?.school_or_emp_id || '').trim().toUpperCase();
+  const resolvedEmail = emailKey || String(user.email || student?.institutional_email || '').trim().toLowerCase();
+  const profiles = (state.signatory_student_records || []).filter((item) =>
+    (resolvedId && String(item.student_id || '').trim().toUpperCase() === resolvedId)
+    || (resolvedEmail && String(item.institutional_email || '').trim().toLowerCase() === resolvedEmail));
+  const studentRequests = (state.requests || []).filter((item) =>
+    (user.id && String(item.student_user_id) === String(user.id))
+    || (resolvedId && String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === resolvedId)
+    || (resolvedEmail && String(item.email || item.institutional_email || '').trim().toLowerCase() === resolvedEmail))
+    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+  const requestIds = new Set(studentRequests.map((item) => String(item.id)));
+  const decisions = (state.clearances || []).filter((item) =>
+    (user.id && String(item.student_user_id) === String(user.id)) || requestIds.has(String(item.request_id)));
+  const roles = ['GUIDANCE', 'LIBRARIAN', 'OSAS', 'RESEARCH', 'CASHIER', 'PROGRAM_HEAD', 'REGISTRAR'];
+  const displayRole = { GUIDANCE: 'Guidance Counselor', LIBRARIAN: 'Librarian', OSAS: 'OSAS', RESEARCH: 'Research', CASHIER: 'Cashier / Finance', PROGRAM_HEAD: 'Program Head', REGISTRAR: 'Registrar' };
+  const records = roles.map((role) => {
+    const profile = profiles.find((item) => normalizeChecklistRole(item.role) === role);
+    const decision = decisions.filter((item) => normalizeChecklistRole(item.signatory_role) === role)
+      .sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))[0];
+    const items = Array.isArray(profile?.checklist_json) ? profile.checklist_json : [];
+    const missing = items.filter((item) => item.is_required !== false && item.checked !== true);
+    const updatedAt = [profile?.updated_at, decision?.updated_at, decision?.evaluated_at].filter(Boolean)
+      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+    const configured = Boolean(profile || decision);
+    const decisionStatus = String(decision?.status || decision?.decision || profile?.status || 'PENDING').toUpperCase().replaceAll(/ON[_ ]HOLD/g, 'HOLD');
+    const status = items.length ? (missing.length ? 'HOLD' : 'CLEARED')
+      : ['APPROVED', 'CLEARED'].includes(decisionStatus) ? 'CLEARED'
+        : ['NEEDS_REVIEW', 'REJECTED', 'HOLD'].includes(decisionStatus) ? 'HOLD' : decisionStatus;
+    const reasons = items.length
+      ? missing.map((item) => `Missing requirement: ${item.label || item.requirement_key}`)
+      : (Array.isArray(decision?.reasons) ? decision.reasons : decision?.remarks ? [decision.remarks] : []);
+    return {
+      request_id: decision?.request_id || studentRequests[0]?.id || null,
+      student_id: resolvedId, email: resolvedEmail, signatory_role: displayRole[role], status: configured ? status : 'PENDING',
+      decision: status === 'CLEARED' ? 'APPROVED' : status === 'HOLD' ? 'NEEDS_REVIEW' : 'PENDING',
+      reasons, remarks: reasons.join(' '), updated_at: updatedAt,
+      actor_type: profile ? 'signatory_record' : decision?.actor_type || null, configured,
+    };
+  });
+  let changed = seeded;
+  for (const request of studentRequests.filter((item) => !isCancelled(item) && item.workflow_stage !== 'RELEASED')) {
+    const required = request.required_signatories || requiredSignatories(request.clearance_tier || 'FULL');
+    for (const record of records) {
+      if (!record.configured || !required.includes(record.signatory_role)) continue;
+      let target = state.clearances.find((item) => String(item.request_id) === String(request.id)
+        && String(item.student_user_id) === String(request.student_user_id) && item.signatory_role === record.signatory_role);
+      if (!target) {
+        target = { id: nextId(state, 'clearance'), student_user_id: request.student_user_id, request_id: request.id, signatory_role: record.signatory_role };
+        state.clearances.push(target);
+        changed = true;
+      }
+      if (target.actor_type === 'human' && new Date(target.updated_at || 0) > new Date(record.updated_at || 0)) continue;
+      const decision = record.status === 'CLEARED' ? 'APPROVED' : record.status === 'HOLD' ? 'NEEDS_REVIEW' : record.status;
+      if (target.status !== record.status || target.decision !== decision || target.remarks !== record.remarks || target.updated_at !== record.updated_at) changed = true;
+      Object.assign(target, { status: record.status, decision, actor_type: record.actor_type === 'signatory_record' ? 'ai_agent' : record.actor_type,
+        reasons: record.reasons, remarks: record.remarks, updated_at: record.updated_at || new Date().toISOString() });
+    }
+    const requiredRecords = state.clearances.filter((item) => String(item.request_id) === String(request.id));
+    const complete = required.length > 0 && required.every((role) => requiredRecords.some((item) => item.signatory_role === role && item.status === 'CLEARED'));
+    if (complete && request.workflow_stage === 'CLEARANCE_CHECK' && request.status !== 'Clearance Cleared') {
+      request.status = 'Clearance Cleared';
+      changed = true;
+    }
+  }
+  if (changed) { writeStore(state); await writeQueue.catch(() => {}); }
+  return { student_id: resolvedId, email: resolvedEmail, records, request_ids: [...requestIds] };
 }
 
 export async function syncHumanClearanceDecision({ requestId, studentId, signatoryRole, decision, reviewedBy, reviewerId, notes }) {
@@ -1585,9 +1669,32 @@ function buildPickupPass(state, user, id) {
 
 function clearanceCopy(state, user) {
   const request = state.requests.find((item) => item.student_user_id === user.id && !isCancelled(item) && item.workflow_stage !== 'RELEASED');
-  const records = request ? userClearances(state, user.id, request.id) : [];
-  const required = request?.required_signatories || [];
-  if (!request || !required.length) throw new LocalRuleError('This request does not have a clearance copy available.', 409, 'CLEARANCE_NOT_REQUIRED');
+  let records = request ? userClearances(state, user.id, request.id) : userClearances(state, user.id)
+    .reduce((latest, record) => {
+      const index = latest.findIndex((item) => item.signatory_role === record.signatory_role);
+      if (index < 0) latest.push(record);
+      else if (new Date(record.updated_at || 0) > new Date(latest[index].updated_at || 0)) latest[index] = record;
+      return latest;
+    }, []);
+  const required = request?.required_signatories || SIGNATORIES;
+  if (!request && records.length < required.length) {
+    const profiles = (state.signatory_student_records || []).filter((item) =>
+      String(item.student_id || '').trim().toUpperCase() === String(user.school_or_emp_id || '').trim().toUpperCase()
+      || String(item.institutional_email || '').trim().toLowerCase() === String(user.email || '').trim().toLowerCase());
+    const byRole = new Map(records.map((item) => [item.signatory_role, item]));
+    for (const profile of profiles) {
+      const role = AGENT_CLEARANCE_ROLES[normalizeChecklistRole(profile.role)];
+      if (!role || (byRole.has(role) && byRole.get(role).status !== 'PENDING')) continue;
+      const missing = (profile.checklist_json || []).filter((item) => item.is_required !== false && item.checked !== true);
+      const reasons = missing.length ? missing.map((item) => `Missing requirement: ${item.label || item.requirement_key}`) : ['All required signatory requirements are met.'];
+      const record = { signatory_role: role, status: missing.length ? 'HOLD' : 'CLEARED', reasons, updated_at: profile.updated_at };
+      const prior = byRole.get(role);
+      if (prior) records.splice(records.indexOf(prior), 1, record);
+      else records.push(record);
+      byRole.set(role, record);
+    }
+  }
+  if (!records.length) throw new LocalRuleError('Clearance records are not available yet.', 409, 'CLEARANCE_NOT_REQUIRED');
   const blockers = records.filter((record) => record.status !== 'CLEARED');
   if (!requestClearanceComplete(state, request) || blockers.length) throw new LocalRuleError('The Student Copy of Clearance is available after all required signatories clear the record.', 422, 'CLEARANCE_INCOMPLETE', blockers);
   const rows = records.map((record) => `<tr><th>${escapeHtml(record.signatory_role)}</th><td>${escapeHtml(record.status)}</td><td>${escapeHtml(new Date(record.updated_at).toLocaleString())}</td></tr>`).join('');
@@ -1846,7 +1953,15 @@ async function dispatch(portal, path, method, body, token) {
 
   if (portal === 'student') {
     const { state, user } = currentUser('student', token);
-    if (normalizedPath === '/student/dashboard' && method === 'GET') return studentDashboard(state, user);
+    if (normalizedPath === '/student/dashboard' && method === 'GET') {
+      const live = await getStudentClearanceRecords(user.school_or_emp_id || user.student_id, user.email);
+      const dashboard = studentDashboard(state, user);
+      dashboard.clearances = live.records;
+      dashboard.clearanceProgress = { cleared: live.records.filter((item) => item.status === 'CLEARED').length, total: 7 };
+      dashboard.kpis.clearedSignatories = dashboard.clearanceProgress.cleared;
+      return dashboard;
+    }
+    if (normalizedPath === '/student/clearances/sync' && method === 'GET') return await getStudentClearanceRecords(user.school_or_emp_id || user.student_id, user.email);
     if (normalizedPath === '/documents' && method === 'GET') {
       const documents = state.catalog.filter((item) => item.eligible_program === 'BOTH' || item.eligible_program === user.program_level)
         .map(({ processing_days_label, processing_days, turnaround_days, ...item }) => item);

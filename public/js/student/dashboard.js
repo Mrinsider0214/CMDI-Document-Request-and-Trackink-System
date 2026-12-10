@@ -1,5 +1,5 @@
 import { renderClearanceCards } from './clearance.js';
-import { getSessionUser } from './api.js';
+import { getSessionUser, getOfficeHoursNotice } from './api.js';
 
 const CLEARANCE_READ_KEY = 'cmdi_student_clearance_notifications_v1';
 let lastDashboardData = null;
@@ -203,7 +203,10 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
       const status = studentStageLabel(request);
       const cancelled = [request.status, request.workflow_stage].some((value) => ['CANCELLED', 'CANCELED'].includes(String(value || '').trim().toUpperCase().replaceAll(' ', '_')));
       const released = stage === 'RELEASED' || Boolean(request.released_at);
-      const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">Present this pass and a valid ID at the Registrar’s Claims &amp; Release Counter.</p></div></section>' : '';
+      const pickupPass = ready ? '<section class="pickup-pass-content" aria-label="Official pickup pass"><div class="pickup-qr">' + (request.qr_code ? '<img class="pickup-qr-image" src="' + escapeHtml(request.qr_code) + '" alt="Scannable claim QR code">' : '') + '</div><div class="pickup-pass-details"><h4 class="card-title">' + escapeHtml(request.document_name) + '</h4><p class="claim-number">Claim Number: ' + escapeHtml(request.claim_number || request.claim_code || 'Pending') + '</p><p class="card-description">Release window: ' + escapeHtml(request.release_window || 'Contact the Registrar') + '</p><p class="card-description">' + escapeHtml(getOfficeHoursNotice('pickup')) + '</p></div></section>' : '';
+      const paymentStage = ['PAYMENT_VERIFICATION', 'PAYMENT_VERIFIED', 'PAYMENT VERIFICATION', 'FOR_PAYMENT', 'PAYMENT'].includes(stage)
+        || Boolean(request.payment_submitted || request.payment_proof_ref);
+      const paymentNotice = paymentStage && !ready && !released ? '<p class="policy-callout">' + escapeHtml(getOfficeHoursNotice('payment')) + '</p>' : '';
       return '<article class="request-card">' +
         '<div class="request-topline"><div><h3 class="request-name">' + escapeHtml(request.document_name) + '</h3><span class="tracking-code">' + escapeHtml(request.tracking_code) + '</span></div>' +
         '<span class="status-badge ' + statusClass(request) + '">' + escapeHtml(status) + '</span></div>' +
@@ -211,7 +214,7 @@ export function renderDashboard(data, { preserveNotificationExpansion = false } 
         '<span>Printable when ready for claim</span><span>Total: ' + escapeHtml(money(request.computed_total_fee)) + '</span>' +
         (request.urgent_flag ? '<span>Urgent request · coordinate directly with CMDI.</span>' : '') +
         (request.clearance_total > 0 && ['CLEARANCE_CHECK', 'CLEARANCE', 'SIGNATORY_REVIEW', 'CLEARANCE_REVIEW', 'AWAITING_CLEARANCE'].includes(stage) ? '<span>' + escapeHtml(Number(request.cleared_signatories || 0)) + ' of ' + escapeHtml(request.clearance_total) + ' signatories cleared</span>' : request.clearance_tier === 'NONE' ? '<span>Clearance: Not Required</span>' : '') + '</div>' +
-        renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
+        paymentNotice + renderRequestProgress(request) + pickupPass + (ready && !released && !cancelled ? '<button class="button button-secondary button-small request-pickup-link" type="button" data-open-tab="pickup">View Pickup Pass</button>' : '') +
         (canCancelRequest(request) && !released && !cancelled ? '<button class="button button-danger button-small" type="button" data-cancel-request="' + escapeHtml(request.id) + '">Cancel</button>' : '') + '</article>';
     }).join('');
   }

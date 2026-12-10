@@ -40,6 +40,29 @@ export function logout(reason = 'signed-out') {
 
 export { refreshSharedStore };
 
+export async function getStudentClearanceRecords() {
+  return apiRequest('/student/clearances/sync');
+}
+
+export function getOfficeHoursNotice(kind = 'payment', now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).reduce((result, part) => (result[part.type] = part.value, result), {});
+  if (kind === 'pickup') return 'Registrar Claims & Release Counter hours: Monday–Friday, 8:00 AM–5:00 PM (closed on weekends). Bring your valid ID and Pickup Pass / Claim Number during office hours.';
+  const closed = ['Sat', 'Sun'].includes(parts.weekday) || Number(parts.hour) < 8 || Number(parts.hour) >= 17;
+  let nextDate = null;
+  if (closed) {
+    const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+    if (Number(parts.hour) >= 17 || ['Sat', 'Sun'].includes(parts.weekday)) do {
+      date.setUTCDate(date.getUTCDate() + 1);
+    } while ([0, 6].includes(date.getUTCDay()));
+    nextDate = date.toISOString().slice(0, 10);
+  }
+  const standard = 'Payment verification by Cashier / Finance is processed Monday–Friday, 8:00 AM–5:00 PM (closed on weekends).';
+  return closed ? `${standard} Payments submitted outside office hours will be verified on the next working day: ${nextDate}.` : `${standard} Payments submitted outside office hours will be verified on the next working day.`;
+}
+
 export async function apiRequest(path, { method = 'GET', body, responseType = 'json', authenticated = true, signal } = {}) {
   if (typeof path !== 'string' || !path.startsWith('/')) throw new TypeError('Offline route must start with /.');
   const token = authenticated ? getToken() : null;
