@@ -1,5 +1,7 @@
 import { apiRequest } from '../api.js';
 import { escapeHtml, setNotice, statusBadge } from '../workspace-ui.js';
+import { getLocalSignatoryStudentRecords } from '../../local-demo-store.js';
+import { getSignatoryStudentRecords } from '../../guidanceClearanceClient.js';
 
 export const title = 'Super Admin — Student Master Records';
 export const subtitle = 'Manage student identity records and monitor clearance progress.';
@@ -7,6 +9,72 @@ export const subtitle = 'Manage student identity records and monitor clearance p
 const API = '/admin/student-master-records';
 let records = [];
 let editingId = null;
+const OFFICES = [
+  ['Guidance Counselor', 'GUIDANCE'], ['Librarian', 'LIBRARIAN'], ['OSAS', 'OSAS'],
+  ['Research', 'RESEARCH'], ['Cashier / Finance', 'CASHIER'], ['Program Head', 'PROGRAM_HEAD'], ['Registrar', 'REGISTRAR'],
+];
+const governanceRecords = new Map();
+let auditEntries = [];
+const humanReviewKey = 'cmdi.super-admin.human-review-enabled';
+
+function renderGovernance(container) {
+  const students = records;
+  const studentsById = new Map(students.map((student) => [String(student.student_id || '').trim().toUpperCase(), student]));
+  const officeRows = OFFICES.map(([name, code]) => {
+    const matches = governanceRecords.get(code) || [];
+    const active = matches.filter((row) => studentsById.has(String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase()));
+    const unresolved = active.filter((row) => ['PENDING', 'HOLD', 'NEEDS_REVIEW', 'REJECTED'].includes(String(row.status || row.decision || '').toUpperCase()));
+    const stalled = unresolved.filter((row) => row.updated_at && Date.now() - Date.parse(row.updated_at) > 24 * 60 * 60 * 1000);
+    return { name, unresolved, stalled };
+  });
+  const progress = students.map((student) => {
+    const id = String(student.student_id || '').trim().toUpperCase();
+    let cleared = Number(student.signatories_cleared || 0);
+    if (officeRows.some((office) => (governanceRecords.get(OFFICES.find(([name]) => name === office.name)?.[1]) || []).some((row) => String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === id))) {
+      cleared = officeRows.filter((office) => {
+        const code = OFFICES.find(([name]) => name === office.name)?.[1];
+        const row = (governanceRecords.get(code) || []).find((item) => String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === id);
+        return row && ['CLEARED', 'APPROVED'].includes(String(row.status || row.decision || '').toUpperCase());
+      }).length;
+    }
+    return Math.min(7, cleared);
+  });
+  const clearedCount = progress.filter((count) => count === 7).length;
+  const onHoldCount = progress.filter((_, index) => officeRows.some((office) => office.unresolved.some((row) => String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === String(students[index].student_id || '').trim().toUpperCase() && String(row.status || row.decision || '').toUpperCase() === 'HOLD'))).length;
+  const inProgressCount = Math.max(0, students.length - clearedCount - onHoldCount);
+  const bottleneck = [...officeRows].sort((a, b) => b.unresolved.length - a.unresolved.length)[0];
+  const deficiencies = new Map();
+  for (const office of officeRows) for (const row of office.unresolved.filter((item) => String(item.status || item.decision || '').toUpperCase() === 'HOLD')) {
+    for (const item of Array.isArray(row.checklist_json) ? row.checklist_json : []) {
+      if (item.is_required !== false && item.checked !== true) {
+        const label = item.label || item.requirement_key || 'Unmet requirement';
+        deficiencies.set(label, (deficiencies.get(label) || 0) + 1);
+      }
+    }
+  }
+  const topDeficiencies = [...deficiencies].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const reviewEnabled = localStorage.getItem(humanReviewKey) !== 'false';
+  const auditHtml = auditEntries.slice(0, 5).map((entry) => `<li><strong>${escapeHtml(entry.action || 'Clearance evaluation')}</strong><span>${escapeHtml(entry.target_type || 'System')} · ${escapeHtml(entry.created_at ? new Date(entry.created_at).toLocaleString() : 'Recent')}</span></li>`).join('') || '<li class="governance-empty">No recent audit entries available.</li>';
+  const target = container.querySelector('[data-governance]');
+  target.innerHTML = `<div class="panel-header"><div><h2 class="panel-title">AI Clearance Agent Governance Console</h2><p class="panel-description">Live clearance oversight for active Student Master Records.</p></div><span class="status-badge status-cleared">Active — 24/7 Automated Evaluation</span></div>
+    <div class="panel-body governance-body"><section><h3>Institution-Wide Throughput &amp; Clearance Summary</h3><div class="metric-grid governance-metrics"><div class="metric-card"><strong class="metric-value">${students.length}</strong><span class="metric-label">Active students</span></div><div class="metric-card"><strong class="metric-value">${clearedCount}</strong><span class="metric-label">Fully cleared (7/7)</span></div><div class="metric-card"><strong class="metric-value">${inProgressCount}</strong><span class="metric-label">In progress</span></div><div class="metric-card"><strong class="metric-value">${onHoldCount}</strong><span class="metric-label">On hold</span></div></div></section>
+    <div class="governance-columns"><section><h3>Signatory Bottleneck &amp; Stalled Queue Detector</h3><p class="governance-highlight">${escapeHtml(bottleneck?.name || 'No signatory data')} · ${bottleneck?.unresolved.length || 0} pending or on hold${bottleneck?.stalled.length ? ` · ${bottleneck.stalled.length} stalled over 24 hours` : ''}</p><ul class="governance-list">${officeRows.map((office) => `<li><span>${escapeHtml(office.name)}</span><strong>${office.unresolved.length} unresolved${office.stalled.length ? ` · ${office.stalled.length} stalled` : ''}</strong></li>`).join('')}</ul></section>
+    <section><h3>Student Deficiency Pattern Summary</h3><ul class="governance-list">${topDeficiencies.length ? topDeficiencies.map(([label, count]) => `<li><span>${escapeHtml(label)}</span><strong>${count}</strong></li>`).join('') : '<li class="governance-empty">No unmet checklist items found in active hold records.</li>'}</ul></section></div>
+    <div class="governance-columns"><section><h3>Human-in-the-Loop Governance Controls</h3><label class="governance-toggle"><input type="checkbox" data-human-review ${reviewEnabled ? 'checked' : ''}><span>Require human signatory approval for final clearance</span></label><p class="panel-description">Authorized signatories retain approval and override authority.</p></section><section><h3>Recent Clearance Evaluation Audit Trail</h3><ul class="governance-list governance-audit">${auditHtml}</ul></section></div></div>`;
+  target.querySelector('[data-human-review]').addEventListener('change', (event) => localStorage.setItem(humanReviewKey, String(event.target.checked)));
+}
+
+async function loadGovernance() {
+  await Promise.all(OFFICES.map(async ([, code]) => {
+    try {
+      const response = await getSignatoryStudentRecords(code);
+      const rows = response?.records || response?.data?.records;
+      governanceRecords.set(code, Array.isArray(rows) ? rows : await getLocalSignatoryStudentRecords(code));
+    } catch { governanceRecords.set(code, await getLocalSignatoryStudentRecords(code).catch(() => [])); }
+  }));
+  try { const response = payload(await apiRequest('/admin/audit-log?limit=5')); auditEntries = response.entries || []; }
+  catch { auditEntries = []; }
+}
 
 function payload(response) { return response?.data || response || {}; }
 
@@ -75,6 +143,7 @@ function showForm(container, record = null) {
 
 function render(container) {
   container.innerHTML = '<p class="workspace-alert callout hidden" role="status" aria-live="polite"></p>'
+    + '<section class="panel governance-panel" data-governance aria-live="polite"><div class="state">Loading live governance metrics…</div></section>'
     + '<section class="panel"><header class="panel-header"><div><h2 class="panel-title">Student Master Records</h2><p class="panel-description">Identity data is managed here; signatory checklists remain controlled by each office.</p></div>'
     + '<button class="button button-primary button-small" type="button" data-create-master>Create Student Record</button></header>'
     + '<form class="panel-body" data-master-form hidden><h3 data-form-title>Create Student Record</h3><div class="form-grid">'
@@ -124,6 +193,8 @@ function render(container) {
 async function load(container) {
   const response = payload(await apiRequest(API));
   records = deduplicateRecords(Array.isArray(response.students) ? response.students : []);
+  await loadGovernance();
+  renderGovernance(container);
   renderRows(container);
 }
 
