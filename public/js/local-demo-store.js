@@ -13,6 +13,7 @@ const MIKAELLA_STUDENT = Object.freeze({
   institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS',
 });
 const ORPHANED_MIKAELLA_ID = '01-COLL-24-9999';
+const ORPHANED_NIKKOLAIASUNCION = Object.freeze({ student_id: '26157', email: 'nikkolaiasuncion@cmdi.edu.ph' });
 const STAFF_ROLES = Object.freeze([
   'Guidance Counselor', 'Librarian', 'OSAS', 'Research',
   'Cashier / Finance', 'Program Head', 'Registrar', 'I.T.', 'SUPER_ADMIN', 'IT_ADMIN',
@@ -321,6 +322,62 @@ function purgeTombstonedStudents(state) {
   return changed;
 }
 
+function purgeOrphanedNikkolaiRecord(state) {
+  state.users ||= [];
+  state.requests ||= [];
+  const id = normalizeStudentId(ORPHANED_NIKKOLAIASUNCION.student_id);
+  const email = normalizeStudentEmail(ORPHANED_NIKKOLAIASUNCION.email);
+  const userIds = new Set(state.users.filter((user) => normalizeStudentId(user.school_or_emp_id || user.student_id) === id
+    || normalizeStudentEmail(user.email || user.institutional_email) === email).map((user) => String(user.id)));
+  const requestIds = new Set(state.requests.filter((request) => String(request.id) === id
+    || normalizeStudentId(request.student_id || request.school_or_emp_id) === id
+    || normalizeStudentEmail(request.email || request.institutional_email) === email
+    || (request.student_user_id != null && userIds.has(String(request.student_user_id)))).map((request) => String(request.id)));
+  requestIds.add(id);
+  const matchesIdentity = (row) => normalizeStudentId(row.student_id || row.school_or_emp_id) === id
+    || normalizeStudentEmail(row.email || row.institutional_email) === email
+    || (row.student_user_id != null && userIds.has(String(row.student_user_id)))
+    || (row.user_id != null && userIds.has(String(row.user_id)))
+    || (row.request_id != null && requestIds.has(String(row.request_id)));
+  let changed = false;
+  for (const key of ['requests', 'clearances', 'signatory_student_records', 'student_requirement_checks', 'notifications', 'payments']) {
+    if (!Array.isArray(state[key])) continue;
+    const filtered = key === 'requests'
+      ? state[key].filter((row) => !requestIds.has(String(row.id)) && !matchesIdentity(row))
+      : state[key].filter((row) => !matchesIdentity(row));
+    if (filtered.length !== state[key].length) changed = true;
+    state[key] = filtered;
+  }
+  for (const key of ['guidance', 'guidance_records', 'guidance_clearance_records', 'guidance_store']) {
+    const store = state[key];
+    if (Array.isArray(store)) {
+      const filtered = store.filter((row) => !matchesIdentity(row));
+      if (filtered.length !== store.length) changed = true;
+      state[key] = filtered;
+    } else if (store && typeof store === 'object') {
+      for (const [storeKey, value] of Object.entries(store)) {
+        if (String(storeKey) === id || normalizeStudentEmail(storeKey) === email
+          || requestIds.has(String(storeKey)) || (value && typeof value === 'object' && matchesIdentity(value))) {
+          delete store[storeKey];
+          changed = true;
+        }
+      }
+    }
+  }
+  const cacheKey = 'cmdi_student_clearance_notifications_v1';
+  try {
+    const cache = JSON.parse(localStorage.getItem(cacheKey) || '{}');
+    for (const [key, value] of Object.entries(cache)) {
+      if (String(key) === id || requestIds.has(String(key)) || matchesIdentity(value || {})) {
+        delete cache[key];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(cacheKey, JSON.stringify(cache));
+  } catch { /* Store cleanup still applies if browser storage is unavailable. */ }
+  return changed;
+}
+
 function reconcileStudentMasterRoster(state) {
   state.users ||= [];
   state.students ||= [];
@@ -328,7 +385,7 @@ function reconcileStudentMasterRoster(state) {
   state.clearances ||= [];
   state.signatory_student_records ||= [];
   state.student_requirement_checks ||= [];
-  let changed = false;
+  let changed = purgeOrphanedNikkolaiRecord(state);
   const orphanId = normalizeStudentId(ORPHANED_MIKAELLA_ID);
   const mikaellaDeleted = isStudentTombstoned(state, MIKAELLA_STUDENT.student_id, MIKAELLA_STUDENT.institutional_email);
   const orphanUsers = state.users.filter((user) => user.portal_type === 'student'

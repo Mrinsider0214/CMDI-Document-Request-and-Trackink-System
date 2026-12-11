@@ -7,6 +7,7 @@ const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 const supabase =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const ORPHANED_NIKKOLAIASUNCION = Object.freeze({ student_id: '26157', email: 'nikkolaiasuncion@cmdi.edu.ph' });
 
 const CHECKLIST_DEFAULTS = Object.freeze({
   GUIDANCE: [
@@ -120,6 +121,7 @@ function normalizeStoredRole(value) {
 
 async function getSignatoryStudentRecord({ role, student_id }) {
   if (!student_id) return null;
+  if (isOrphanedNikkolaiRecord({ student_id })) return null;
   seedTestStudentRecords();
   if (supabase) {
     try {
@@ -154,8 +156,63 @@ async function listSignatoryStudentRecords(role) {
     ...row,
     checklist_json: normalizeChecklistItems(row.checklist_json, role),
     status: normalizeChecklistItems(row.checklist_json, role).every((item) => !item.is_required || item.checked) ? 'CLEARED' : 'HOLD',
-  })).filter((row) => activeIds.has(String(row.student_id || '').trim().toUpperCase()))
+  })).filter((row) => !isOrphanedNikkolaiRecord(row) && activeIds.has(String(row.student_id || '').trim().toUpperCase()))
     .sort((a, b) => String(a.student_name || '').localeCompare(String(b.student_name || '')));
+}
+
+function isOrphanedNikkolaiRecord(row = {}) {
+  return String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === ORPHANED_NIKKOLAIASUNCION.student_id
+    || String(row.institutional_email || row.email || '').trim().toLowerCase() === ORPHANED_NIKKOLAIASUNCION.email
+    || String(row.request_id || '').trim() === ORPHANED_NIKKOLAIASUNCION.student_id;
+}
+
+async function purgeOrphanedNikkolaiRecords() {
+  for (const [key, row] of memoryStudentRecords.entries()) if (isOrphanedNikkolaiRecord(row)) memoryStudentRecords.delete(key);
+  for (const [key, row] of memoryRequirementChecks.entries()) if (isOrphanedNikkolaiRecord(row)) memoryRequirementChecks.delete(key);
+  if (!supabase) return { purged: true, source: 'memory' };
+
+  const { data, error } = await supabase.from('cmdi_store').select('payload').eq('store_key', 'main_db').maybeSingle();
+  if (error) throw error;
+  if (data?.payload) {
+    const state = data.payload;
+    const users = (state.users || []).filter((row) => String(row.school_or_emp_id || row.student_id || '').trim().toUpperCase() === ORPHANED_NIKKOLAIASUNCION.student_id
+      || String(row.email || row.institutional_email || '').trim().toLowerCase() === ORPHANED_NIKKOLAIASUNCION.email);
+    const userIds = new Set(users.map((row) => String(row.id)));
+    const requests = state.requests || [];
+    const requestIds = new Set(requests.filter((row) => String(row.id) === ORPHANED_NIKKOLAIASUNCION.student_id
+      || isOrphanedNikkolaiRecord(row) || (row.student_user_id != null && userIds.has(String(row.student_user_id)))).map((row) => String(row.id)));
+    requestIds.add(ORPHANED_NIKKOLAIASUNCION.student_id);
+    const matches = (row) => isOrphanedNikkolaiRecord(row)
+      || (row.student_user_id != null && userIds.has(String(row.student_user_id)))
+      || (row.user_id != null && userIds.has(String(row.user_id)))
+      || (row.request_id != null && requestIds.has(String(row.request_id)));
+    let changed = false;
+    for (const key of ['requests', 'clearances', 'signatory_student_records', 'student_requirement_checks', 'notifications', 'payments']) {
+      if (!Array.isArray(state[key])) continue;
+      const filtered = key === 'requests' ? state[key].filter((row) => !requestIds.has(String(row.id)) && !matches(row)) : state[key].filter((row) => !matches(row));
+      if (filtered.length !== state[key].length) changed = true;
+      state[key] = filtered;
+    }
+    if (changed) {
+      const { error: saveError } = await supabase.from('cmdi_store').upsert({ store_key: 'main_db', payload: state }, { onConflict: 'store_key' });
+      if (saveError) throw saveError;
+    }
+  }
+
+  const tableFilters = [
+    ['signatory_student_records', [['student_id', 'eq'], ['institutional_email', 'ilike']]],
+    ['signatory_checklists', [['student_id', 'eq'], ['email', 'ilike']]],
+    ['student_requirement_checks', [['student_id', 'eq'], ['request_id', 'eq']]],
+    ['clearance_decisions', [['student_id', 'eq'], ['request_id', 'eq']]],
+  ];
+  for (const [table, filters] of tableFilters) for (const [column, operator] of filters) {
+    const value = column === 'institutional_email' || column === 'email'
+      ? ORPHANED_NIKKOLAIASUNCION.email : ORPHANED_NIKKOLAIASUNCION.student_id;
+    const query = supabase.from(table).delete();
+    const { error: deleteError } = await query[operator](column, value);
+    if (deleteError && !['PGRST204', 'PGRST205', '42P01', '42703'].includes(deleteError.code)) throw deleteError;
+  }
+  return { purged: true, source: 'supabase' };
 }
 
 async function getActiveCmdiStudents() {
@@ -399,6 +456,7 @@ async function syncCmdiStudentIdentity({ old_student_id, old_email, student_id, 
 }
 
 async function reconcileMikaellaCmdiStore() {
+  await purgeOrphanedNikkolaiRecords();
   const student = { student_id: '01-COLL-24-1232', student_name: 'Mikaella Atienza',
     institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS' };
   const orphanId = '01-COLL-24-9999';
@@ -493,6 +551,7 @@ async function getCmdiStudentRequests(role) {
     const activeStudents = await getActiveCmdiStudents();
     const activeIds = new Set(activeStudents.map((student) => String(student.student_id || '').trim().toUpperCase()).filter(Boolean));
     return (state.requests || []).filter((request) => {
+      if (isOrphanedNikkolaiRecord(request)) return false;
       if (["RELEASED", "CANCELLED", "CANCELED"].includes(String(request.workflow_stage || request.status || "").toUpperCase())) return false;
       const student = users.get(String(request.student_user_id)) || {};
       if (student.is_active === false || student.student_master_deleted === true
@@ -708,7 +767,7 @@ async function listGuidanceReviewQueue() {
   }
   const active = await getActiveCmdiStudents();
   const ids = new Set(active.map((student) => String(student.student_id || '').trim().toUpperCase()).filter(Boolean));
-  return [...latest.values()].filter((row) => row.decision === "NEEDS_REVIEW"
+  return [...latest.values()].filter((row) => !isOrphanedNikkolaiRecord(row) && row.decision === "NEEDS_REVIEW"
     && ids.has(String(row.student_id || '').trim().toUpperCase()));
 }
 
@@ -785,6 +844,7 @@ module.exports = {
   deleteStudentSignatoryRecords,
   syncCmdiStudentIdentity,
   reconcileMikaellaCmdiStore,
+  purgeOrphanedNikkolaiRecords,
   getSavedSignatoryChecklistEvidence,
   isRequestCancelled,
 };

@@ -15,6 +15,39 @@ const MIKAELLA = Object.freeze({
   full_name: 'Mikaella Atienza', student_id: '01-COLL-24-1232',
   institutional_email: 'mikaella@cmdi.edu.ph', program_level: 'COLLEGE', program: 'BSIS',
 });
+const ORPHANED_NIKKOLAIASUNCION = Object.freeze({ student_id: '26157', institutional_email: 'nikkolaiasuncion@cmdi.edu.ph' });
+
+async function purgeOrphanedNikkolaiRecords() {
+  if (db.isConfigured === false) return { purged: false, reason: 'database_not_configured' };
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [users] = await connection.execute(
+      'SELECT id FROM users WHERE UPPER(TRIM(school_or_emp_id)) = ? OR LOWER(TRIM(email)) = LOWER(?) FOR UPDATE',
+      [ORPHANED_NIKKOLAIASUNCION.student_id, ORPHANED_NIKKOLAIASUNCION.institutional_email],
+    );
+    const userIds = new Set(users.map((row) => String(row.id)));
+    const [requests] = await connection.execute(
+      'SELECT id, student_user_id FROM document_requests WHERE id = ? OR student_user_id IN (SELECT id FROM users WHERE UPPER(TRIM(school_or_emp_id)) = ? OR LOWER(TRIM(email)) = LOWER(?)) FOR UPDATE',
+      [ORPHANED_NIKKOLAIASUNCION.student_id, ORPHANED_NIKKOLAIASUNCION.student_id, ORPHANED_NIKKOLAIASUNCION.institutional_email],
+    );
+    for (const request of requests) userIds.add(String(request.student_user_id));
+    if (userIds.size) {
+      const placeholders = [...userIds].map(() => '?').join(',');
+      await connection.execute(`DELETE FROM clearance_records WHERE student_user_id IN (${placeholders})`, [...userIds]);
+      await connection.execute(`DELETE FROM document_requests WHERE student_user_id IN (${placeholders}) OR id = ?`, [...userIds, ORPHANED_NIKKOLAIASUNCION.student_id]);
+    } else {
+      await connection.execute('DELETE FROM document_requests WHERE id = ?', [ORPHANED_NIKKOLAIASUNCION.student_id]);
+    }
+    await connection.commit();
+    return { purged: true, requests: requests.length, users: userIds.size };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
 
 async function reconcileMikaellaStudentMasterRecord() {
   if (db.isConfigured === false) return { seeded: false, reason: 'database_not_configured' };
@@ -136,4 +169,4 @@ async function ensureSuperAdminAccount() {
   return { seeded: true, updated: false };
 }
 
-module.exports = { ensureSuperAdminAccount, reconcileMikaellaStudentMasterRecord };
+module.exports = { ensureSuperAdminAccount, reconcileMikaellaStudentMasterRecord, purgeOrphanedNikkolaiRecords };
