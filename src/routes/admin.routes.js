@@ -37,9 +37,15 @@ router.get('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), a
   const [students] = await db.execute(
     `SELECT sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email,
             sm.program_level, sm.program, sm.created_at, sm.updated_at,
-            COUNT(DISTINCT CASE WHEN cr.status = 'CLEARED' THEN cr.signatory_role END) AS signatories_cleared
+            COUNT(DISTINCT CASE WHEN cr.status = 'CLEARED' THEN cr.signatory_role END) AS signatories_cleared,
+            COUNT(DISTINCT CASE WHEN r.workflow_stage NOT IN ('RELEASED','CANCELLED','CANCELED')
+              AND r.cancelled_at IS NULL THEN r.id END) AS active_request_count
        FROM student_master_records sm
        LEFT JOIN clearance_records cr ON cr.student_user_id = sm.user_id
+       LEFT JOIN document_requests r ON (r.student_user_id = sm.user_id OR EXISTS (
+         SELECT 1 FROM users request_user WHERE request_user.id = r.student_user_id
+          AND (LOWER(TRIM(request_user.email)) = LOWER(TRIM(sm.institutional_email))
+            OR UPPER(TRIM(request_user.school_or_emp_id)) = UPPER(TRIM(sm.student_id)))))
       WHERE sm.is_active = 1
       GROUP BY sm.id, sm.user_id, sm.full_name, sm.student_id, sm.institutional_email,
                sm.program_level, sm.program, sm.created_at, sm.updated_at
@@ -47,6 +53,7 @@ router.get('/student-master-records', requireRoles('SUPER_ADMIN', 'IT_ADMIN'), a
   );
   return res.json({ success: true, data: { students: students.map((student) => ({
     ...student, signatories_cleared: Number(student.signatories_cleared || 0), signatories_total: 7,
+    active_request_count: Number(student.active_request_count || 0),
   })) } });
 }));
 

@@ -1,5 +1,5 @@
 import { apiRequest } from '../api.js';
-import { escapeHtml, setNotice, statusBadge } from '../workspace-ui.js';
+import { escapeHtml, setNotice } from '../workspace-ui.js';
 import { getLocalSignatoryStudentRecords } from '../../local-demo-store.js';
 import { getSignatoryStudentRecords } from '../../guidanceClearanceClient.js';
 
@@ -17,49 +17,84 @@ const governanceRecords = new Map();
 let auditEntries = [];
 const humanReviewKey = 'cmdi.super-admin.human-review-enabled';
 
+function studentHasActiveRequest(student) {
+  return Number(student.active_request_count || 0) > 0;
+}
+
+function studentClearanceState(student) {
+  const studentId = String(student.student_id || '').trim().toUpperCase();
+  const signatories = OFFICES.map(([name, code]) => {
+    const record = (governanceRecords.get(code) || []).find((row) => String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === studentId);
+    const rawStatus = String(record?.status || record?.decision || '').trim().toUpperCase();
+    return { name, code, record, status: rawStatus === 'APPROVED' ? 'CLEARED' : rawStatus };
+  });
+  const clearedCount = Math.max(0, Math.min(7, Number.isFinite(Number(student.signatories_cleared))
+    ? Number(student.signatories_cleared)
+    : signatories.filter((office) => office.status === 'CLEARED').length));
+  const onHold = clearedCount < 7 && studentHasActiveRequest(student)
+    && signatories.some((office) => ['HOLD', 'NEEDS_REVIEW', 'REJECTED'].includes(office.status));
+  // The master-record aggregate is authoritative for the count shown in both views.
+  // For a complete student, ignore stale per-office checklist statuses in the queue summary.
+  const resolvedSignatories = signatories.map((office) => ({
+    ...office,
+    status: clearedCount === 7 ? 'CLEARED' : office.status || 'PENDING',
+  }));
+  return { clearedCount, onHold, signatories: resolvedSignatories };
+}
+
 function renderGovernance(container) {
   const students = records;
-  const studentsById = new Map(students.map((student) => [String(student.student_id || '').trim().toUpperCase(), student]));
+  const states = new Map(students.map((student) => [String(student.student_id || '').trim().toUpperCase(), studentClearanceState(student)]));
   const officeRows = OFFICES.map(([name, code]) => {
-    const matches = governanceRecords.get(code) || [];
-    const active = matches.filter((row) => studentsById.has(String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase()));
-    const unresolved = active.filter((row) => ['PENDING', 'HOLD', 'NEEDS_REVIEW', 'REJECTED'].includes(String(row.status || row.decision || '').toUpperCase()));
-    const stalled = unresolved.filter((row) => row.updated_at && Date.now() - Date.parse(row.updated_at) > 24 * 60 * 60 * 1000);
-    return { name, unresolved, stalled };
-  });
-  const progress = students.map((student) => {
-    const id = String(student.student_id || '').trim().toUpperCase();
-    let cleared = Number(student.signatories_cleared || 0);
-    if (officeRows.some((office) => (governanceRecords.get(OFFICES.find(([name]) => name === office.name)?.[1]) || []).some((row) => String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === id))) {
-      cleared = officeRows.filter((office) => {
-        const code = OFFICES.find(([name]) => name === office.name)?.[1];
-        const row = (governanceRecords.get(code) || []).find((item) => String(item.student_id || item.school_or_emp_id || '').trim().toUpperCase() === id);
-        return row && ['CLEARED', 'APPROVED'].includes(String(row.status || row.decision || '').toUpperCase());
-      }).length;
-    }
-    return Math.min(7, cleared);
-  });
-  const clearedCount = progress.filter((count) => count === 7).length;
-  const onHoldCount = progress.filter((_, index) => officeRows.some((office) => office.unresolved.some((row) => String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase() === String(students[index].student_id || '').trim().toUpperCase() && String(row.status || row.decision || '').toUpperCase() === 'HOLD'))).length;
-  const inProgressCount = Math.max(0, students.length - clearedCount - onHoldCount);
-  const bottleneck = [...officeRows].sort((a, b) => b.unresolved.length - a.unresolved.length)[0];
+    const queue = students.flatMap((student) => {
+      const state = states.get(String(student.student_id || '').trim().toUpperCase());
+      const office = state.signatories.find((item) => item.code === code);
+      if (office.status === 'CLEARED') return [];
+      if (!studentHasActiveRequest(student)) return [];
+      const updatedAt = office.record?.updated_at || office.record?.updatedAt || '';
+      const stalled = Boolean(updatedAt && Number.isFinite(Date.parse(updatedAt)) && Date.now() - Date.parse(updatedAt) > 24 * 60 * 60 * 1000);
+      return [{ student, record: office.record, status: office.status === 'HOLD' || office.status === 'NEEDS_REVIEW' || office.status === 'REJECTED' ? 'HOLD' : 'PENDING', updatedAt, stalled }];
+    });
+    return { name, code, queue, pending: queue.filter((item) => item.status === 'PENDING').length,
+      onHold: queue.filter((item) => item.status === 'HOLD').length, stalled: queue.filter((item) => item.stalled).length };
+  }).sort((a, b) => b.queue.length - a.queue.length);
+  const clearedCount = [...states.values()].filter((state) => state.clearedCount === 7).length;
+  const onHoldCount = [...states.values()].filter((state) => state.onHold).length;
+  const inProgressCount = students.filter((student) => {
+    const state = states.get(String(student.student_id || '').trim().toUpperCase());
+    return studentHasActiveRequest(student) && state.clearedCount < 7 && !state.onHold;
+  }).length;
   const deficiencies = new Map();
-  for (const office of officeRows) for (const row of office.unresolved.filter((item) => String(item.status || item.decision || '').toUpperCase() === 'HOLD')) {
-    for (const item of Array.isArray(row.checklist_json) ? row.checklist_json : []) {
-      if (item.is_required !== false && item.checked !== true) {
-        const label = item.label || item.requirement_key || 'Unmet requirement';
+  for (const office of officeRows) for (const item of office.queue.filter((entry) => entry.status === 'HOLD')) {
+    for (const check of Array.isArray(item.record?.checklist_json) ? item.record.checklist_json : []) {
+      if (check.is_required !== false && check.checked !== true) {
+        const label = check.label || check.requirement_key || 'Unmet requirement';
         deficiencies.set(label, (deficiencies.get(label) || 0) + 1);
       }
+    }
+    const remarks = item.record?.remarks || item.record?.deficiencyRemarks || item.record?.reasons || [];
+    for (const remark of Array.isArray(remarks) ? remarks : [remarks]) {
+      const label = String(remark || '').trim();
+      if (label) deficiencies.set(label, (deficiencies.get(label) || 0) + 1);
     }
   }
   const topDeficiencies = [...deficiencies].sort((a, b) => b[1] - a[1]).slice(0, 4);
   const reviewEnabled = localStorage.getItem(humanReviewKey) !== 'false';
-  const auditHtml = auditEntries.slice(0, 5).map((entry) => `<li><strong>${escapeHtml(entry.action || 'Clearance evaluation')}</strong><span>${escapeHtml(entry.target_type || 'System')} · ${escapeHtml(entry.created_at ? new Date(entry.created_at).toLocaleString() : 'Recent')}</span></li>`).join('') || '<li class="governance-empty">No recent audit entries available.</li>';
+  const activeStudentIds = new Set(students.map((student) => String(student.student_id || '').trim().toUpperCase()));
+  const decisionActivity = [...governanceRecords.entries()].flatMap(([code, rows]) => rows
+    .filter((row) => activeStudentIds.has(String(row.student_id || row.school_or_emp_id || '').trim().toUpperCase())).map((row) => ({
+    action: `${OFFICES.find(([, officeCode]) => officeCode === code)?.[0] || code}: ${row.status || row.decision || 'Clearance updated'}`,
+    target_type: row.student_name || row.student_id || 'Student',
+    created_at: row.updated_at || row.updatedAt,
+  })));
+  const recentActivity = [...auditEntries, ...decisionActivity].filter((entry) => entry.created_at && Number.isFinite(Date.parse(entry.created_at)))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 5);
+  const auditHtml = recentActivity.map((entry) => `<li><strong>${escapeHtml(entry.action || 'Clearance evaluation')}</strong><span>${escapeHtml(entry.target_type || 'System')} · ${escapeHtml(new Date(entry.created_at).toLocaleString())}</span></li>`).join('') || '<li class="governance-empty">No recent clearance updates available.</li>';
   const target = container.querySelector('[data-governance]');
   target.innerHTML = `<div class="panel-header"><div><h2 class="panel-title">AI Clearance Agent Governance Console</h2><p class="panel-description">Live clearance oversight for active Student Master Records.</p></div><span class="status-badge status-cleared">Active — 24/7 Automated Evaluation</span></div>
     <div class="panel-body governance-body"><section><h3>Institution-Wide Throughput &amp; Clearance Summary</h3><div class="metric-grid governance-metrics"><div class="metric-card"><strong class="metric-value">${students.length}</strong><span class="metric-label">Active students</span></div><div class="metric-card"><strong class="metric-value">${clearedCount}</strong><span class="metric-label">Fully cleared (7/7)</span></div><div class="metric-card"><strong class="metric-value">${inProgressCount}</strong><span class="metric-label">In progress</span></div><div class="metric-card"><strong class="metric-value">${onHoldCount}</strong><span class="metric-label">On hold</span></div></div></section>
-    <div class="governance-columns"><section><h3>Signatory Bottleneck &amp; Stalled Queue Detector</h3><p class="governance-highlight">${escapeHtml(bottleneck?.name || 'No signatory data')} · ${bottleneck?.unresolved.length || 0} pending or on hold${bottleneck?.stalled.length ? ` · ${bottleneck.stalled.length} stalled over 24 hours` : ''}</p><ul class="governance-list">${officeRows.map((office) => `<li><span>${escapeHtml(office.name)}</span><strong>${office.unresolved.length} unresolved${office.stalled.length ? ` · ${office.stalled.length} stalled` : ''}</strong></li>`).join('')}</ul></section>
-    <section><h3>Student Deficiency Pattern Summary</h3><ul class="governance-list">${topDeficiencies.length ? topDeficiencies.map(([label, count]) => `<li><span>${escapeHtml(label)}</span><strong>${count}</strong></li>`).join('') : '<li class="governance-empty">No unmet checklist items found in active hold records.</li>'}</ul></section></div>
+    <div class="governance-columns"><section><h3>Signatory Bottleneck &amp; Stalled Queue Detector</h3><p class="governance-highlight">${escapeHtml(officeRows[0]?.name || 'No signatory data')} · ${officeRows[0]?.queue.length || 0} not cleared</p><ul class="governance-list">${officeRows.map((office) => `<li><span>${escapeHtml(office.name)}</span><strong>${office.pending} pending · ${office.onHold} on hold${office.stalled ? ` · ${office.stalled} stalled` : ''}</strong></li>`).join('')}</ul></section>
+    <section><h3>Student Deficiency Pattern Summary</h3><ul class="governance-list">${onHoldCount === 0 ? '<li class="governance-empty">All evaluated records currently free of active holds.</li>' : topDeficiencies.length ? topDeficiencies.map(([label, count]) => `<li><span>${escapeHtml(label)}</span><strong>${count}</strong></li>`).join('') : '<li class="governance-empty">Active holds have no saved checklist deficiencies or remarks.</li>'}</ul></section></div>
     <div class="governance-columns"><section><h3>Human-in-the-Loop Governance Controls</h3><label class="governance-toggle"><input type="checkbox" data-human-review ${reviewEnabled ? 'checked' : ''}><span>Require human signatory approval for final clearance</span></label><p class="panel-description">Authorized signatories retain approval and override authority.</p></section><section><h3>Recent Clearance Evaluation Audit Trail</h3><ul class="governance-list governance-audit">${auditHtml}</ul></section></div></div>`;
   target.querySelector('[data-human-review]').addEventListener('change', (event) => localStorage.setItem(humanReviewKey, String(event.target.checked)));
 }
@@ -118,12 +153,17 @@ function renderRows(container) {
   const filtered = records.filter((record) => [record.full_name, record.student_id, record.institutional_email, record.program_level, record.program]
     .some((value) => String(value || '').toLowerCase().includes(term)));
   const tbody = container.querySelector('[data-master-rows]');
-  tbody.innerHTML = filtered.length ? filtered.map((record) => '<tr>'
+  tbody.innerHTML = filtered.length ? filtered.map((record) => {
+    const clearanceState = studentClearanceState(record);
+    const progressLabel = `${clearanceState.onHold ? 'HOLD · ' : ''}${clearanceState.clearedCount}/7 Signatories Cleared`;
+    const progressClass = clearanceState.onHold ? 'status-hold' : clearanceState.clearedCount === 7 ? 'status-cleared' : 'status-pending';
+    return '<tr>'
     + '<td><strong>' + escapeHtml(record.full_name) + '</strong><br><span class="account-label">' + escapeHtml(record.program || '') + '</span></td>'
     + '<td class="nowrap">' + escapeHtml(record.student_id) + '</td><td>' + escapeHtml(record.institutional_email) + '</td>'
-    + '<td>' + escapeHtml(record.program_level) + '</td><td>' + statusBadge(`${Number(record.signatories_cleared || 0)}/7 Signatories Cleared`) + '</td>'
+    + '<td>' + escapeHtml(record.program_level) + '</td><td><span class="status-badge ' + progressClass + '">' + escapeHtml(progressLabel) + '</span></td>'
     + '<td class="nowrap"><button class="button button-secondary button-small" type="button" data-edit-master="' + escapeHtml(record.id) + '">Edit</button> '
-    + '<button class="button button-danger button-small" type="button" data-delete-master="' + escapeHtml(record.id) + '">Delete</button></td></tr>').join('')
+    + '<button class="button button-danger button-small" type="button" data-delete-master="' + escapeHtml(record.id) + '">Delete</button></td></tr>';
+  }).join('')
     : '<tr><td colspan="6"><div class="state state-empty">No student master records match this search.</div></td></tr>';
   container.querySelector('[data-master-count]').textContent = `${filtered.length} records`;
 }

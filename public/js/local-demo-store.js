@@ -1267,6 +1267,11 @@ function isCancelled(request) {
     || ['CANCELLED', 'CANCELED'].includes(String(request.workflow_stage || '').trim().toUpperCase().replaceAll(' ', '_'));
 }
 
+function isActiveDocumentRequest(request) {
+  return !isCancelled(request) && request.is_draft !== true
+    && !['RELEASED', 'COMPLETED'].includes(String(request.workflow_stage || '').trim().toUpperCase());
+}
+
 function clearanceQueueIsActive(state, studentUserId, requestId = null, signatoryRole = null) {
   const studentUser = state.users.find((user) => String(user.id) === String(studentUserId));
   if (!studentUser || studentUser.is_active === false || studentUser.student_master_deleted === true) return false;
@@ -2124,11 +2129,14 @@ function superAdminOnly(user) {
 function masterRecordSummary(state, record) {
   const user = state.users.find((entry) => entry.id === record.user_id
     || (entry.portal_type === 'student' && String(entry.school_or_emp_id || '').toUpperCase() === String(record.student_id).toUpperCase()));
-  const latest = (state.requests || []).filter((request) => user && request.student_user_id === user.id && !isCancelled(request))
+  const identity = { id: user?.id ?? record.user_id, user_id: record.user_id, student_id: record.student_id,
+    school_or_emp_id: record.student_id, email: record.institutional_email, institutional_email: record.institutional_email };
+  const activeRequests = (state.requests || []).filter((request) => isActiveDocumentRequest(request) && requestBelongsToUser(request, identity));
+  const latest = (state.requests || []).filter((request) => requestBelongsToUser(request, identity) && !isCancelled(request))
     .sort((a, b) => Number(b.id) - Number(a.id))[0];
   const cleared = latest ? new Set((state.clearances || []).filter((item) => String(item.request_id) === String(latest.id)
     && String(item.status).toUpperCase() === 'CLEARED').map((item) => normalizeChecklistRole(item.signatory_role))).size : 0;
-  return { ...record, signatories_cleared: cleared, signatories_total: 7 };
+  return { ...record, signatories_cleared: cleared, signatories_total: 7, active_request_count: activeRequests.length };
 }
 
 function validateMasterBody(body) {
